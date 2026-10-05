@@ -271,7 +271,7 @@ module Invidious::Routes::API::Lightious::V1
         while ucid = work.receive?
           break if Time.instant >= deadline
           begin
-            results.send({ucid, recent_channel_entries(ucid)})
+            results.send({ucid, recent_channel_entries(ucid, profile)})
           rescue ex
             LOGGER.warn("Lightious recent feed could not load #{ucid}: #{ex.message}")
             results.send({ucid, nil})
@@ -367,8 +367,8 @@ module Invidious::Routes::API::Lightious::V1
     )
 
     begin
-      uploads, uploads_position = channel_feed_source(channel, cursor.uploads, "videos")
-      streams, streams_position = channel_feed_source(channel, cursor.streams, "streams")
+      uploads, uploads_position = channel_feed_source(channel, cursor.uploads, "videos", profile)
+      streams, streams_position = channel_feed_source(channel, cursor.streams, "streams", profile)
     rescue ex
       return error_json(500, ex)
     end
@@ -609,7 +609,7 @@ module Invidious::Routes::API::Lightious::V1
     end
   end
 
-  private def recent_channel_entries(ucid : String) : Array(Invidious::Lightious::ChannelFeed::Entry)
+  private def recent_channel_entries(ucid : String, profile : Invidious::Database::Lightious::Profile) : Array(Invidious::Lightious::ChannelFeed::Entry)
     if cached = RECENT_CHANNEL_CACHE.get(ucid)
       return cached
     end
@@ -621,12 +621,12 @@ module Invidious::Routes::API::Lightious::V1
     )
     pages = if channel.is_age_gated
               [
-                recent_age_gated_source(channel, cursor.uploads, "videos"),
-                recent_age_gated_source(channel, cursor.streams, "streams"),
+                recent_age_gated_source(channel, cursor.uploads, "videos", profile),
+                recent_age_gated_source(channel, cursor.streams, "streams", profile),
               ]
             else
-              uploads, _ = channel_feed_source(channel, cursor.uploads, "videos")
-              streams, _ = channel_feed_source(channel, cursor.streams, "streams")
+              uploads, _ = channel_feed_source(channel, cursor.uploads, "videos", profile)
+              streams, _ = channel_feed_source(channel, cursor.streams, "streams", profile)
               [uploads, streams].map { |page| Invidious::Lightious::ChannelFeed.newest_source(page) }
             end
     entries = Invidious::Lightious::ChannelFeed.merge(pages, preserve_order: true)
@@ -634,30 +634,39 @@ module Invidious::Routes::API::Lightious::V1
     entries
   end
 
+  # Age-gated channels fall back to the uploads/streams playlists. Playlist
+  # metadata does not identify Shorts, so each candidate is resolved against
+  # real video metadata before it may occupy a release-window slot. Confirmed
+  # Shorts are quarantined for this profile so they never appear again. Only
+  # the bounded head is resolved; beyond that the channel stays retryable
+  # rather than guessing from synthetic playlist timestamps.
   private def recent_age_gated_source(
     channel : AboutChannel,
     position : Invidious::Lightious::ChannelFeed::Position,
     source : String,
+    profile : Invidious::Database::Lightious::Profile,
   ) : Array(Invidious::Lightious::ChannelFeed::Entry)
     return [] of Invidious::Lightious::ChannelFeed::Entry if position.complete
 
     playlist_prefix = source == "streams" ? "UULV" : "UULF"
     playlist = get_playlist(channel.ucid.sub("UC", playlist_prefix))
-    # PlaylistVideo.published is synthesized as Time.utc by the parser. Resolve
-    # only the bounded head candidates, then use real publication metadata;
-    # never sort or refill the feed using that fabricated playlist timestamp.
     candidates = get_playlist_videos(playlist, offset: 0)
-      .first(Invidious::Lightious::ChannelFeed::MAX_RECENT_LIMIT)
-    candidates.compact_map do |item|
+      .first(Invidious::Lightious::ChannelFeed::MAX_PAGE_ITEMS)
+    entries = [] of Invidious::Lightious::ChannelFeed::Entry
+    candidates.each do |item|
       next unless item.is_a?(PlaylistVideo)
+      break if entries.size >= Invidious::Lightious::ChannelFeed::MAX_RECENT_LIMIT
       video = get_video(item.id)
       next unless video.ucid == channel.ucid
-      next if Invidious::Lightious::ShortsPolicy.short?(video)
+      if Invidious::Lightious::ShortsPolicy.short?(video)
+        Invidious::Database::Lightious.mark_video_as_short(profile.id, video.id, Time.utc)
+        next
+      end
       next if video.live_now || video.premiere_timestamp
       raw_published = video.info["published"]?.try(&.as_s?)
       raise InfoException.new("Publication date unavailable for recent channel video.") unless raw_published
       published = Time.parse(raw_published, "%Y-%m-%d", Time::Location::UTC)
-      Invidious::Lightious::ChannelFeed::Entry.new(
+      entries << Invidious::Lightious::ChannelFeed::Entry.new(
         id: video.id,
         title: video.title,
         author: video.author,
@@ -669,18 +678,20 @@ module Invidious::Routes::API::Lightious::V1
         live_now: false,
       )
     end
+    entries
   end
 
   private def channel_feed_source(
     channel : AboutChannel,
     position : Invidious::Lightious::ChannelFeed::Position,
     source : String,
+    profile : Invidious::Database::Lightious::Profile,
   ) : Tuple(
     Array(Invidious::Lightious::ChannelFeed::Entry),
     Invidious::Lightious::ChannelFeed::Position,
   )
     return {[] of Invidious::Lightious::ChannelFeed::Entry, position} if position.complete
-    return age_gated_channel_feed_source(channel, position, source) if channel.is_age_gated
+    return age_gated_channel_feed_source(channel, position, source, profile) if channel.is_age_gated
 
     raw_items, next_continuation = case source
                                    when "streams"
@@ -710,10 +721,14 @@ module Invidious::Routes::API::Lightious::V1
     {entries, window.next_position}
   end
 
+  # The same playlist fallback, used for Library-mode pagination. Each
+  # consumed item must be metadata-verified against Shorts here too, and
+  # confirmed Shorts are quarantined so they disappear from every path.
   private def age_gated_channel_feed_source(
     channel : AboutChannel,
     position : Invidious::Lightious::ChannelFeed::Position,
     source : String,
+    profile : Invidious::Database::Lightious::Profile,
   ) : Tuple(
     Array(Invidious::Lightious::ChannelFeed::Entry),
     Invidious::Lightious::ChannelFeed::Position,
@@ -728,6 +743,12 @@ module Invidious::Routes::API::Lightious::V1
     entries = raw_items.first(consumed).compact_map do |item|
       next unless item.is_a?(PlaylistVideo)
       next unless item.ucid == channel.ucid
+      video = get_video(item.id)
+      next unless video.ucid == channel.ucid
+      if Invidious::Lightious::ShortsPolicy.short?(video)
+        Invidious::Database::Lightious.mark_video_as_short(profile.id, video.id, Time.utc)
+        next
+      end
       channel_feed_entry(item)
     end
     next_offset = position.offset + consumed
@@ -805,34 +826,6 @@ module Invidious::Routes::API::Lightious::V1
       Invidious::Database::Lightious.profile_for_id(value.profile_id)
     end
     {device, profile}
-  end
-
-  private def safe_channel_video?(
-    video : ChannelVideo,
-    profile : Invidious::Database::Lightious::Profile,
-  ) : Bool
-    return true if video.live_now || video.premiere_timestamp
-    return true if video.length_seconds > Invidious::Lightious::ShortsPolicy::MAX_SHORT_SECONDS
-
-    # Shorts can be at most three minutes and must be portrait or square. Only
-    # the small/unknown-duration subset needs a metadata lookup.
-    safe_video_id?(video.id, profile)
-  end
-
-  private def safe_video_id?(
-    video_id : String,
-    profile : Invidious::Database::Lightious::Profile,
-  ) : Bool
-    video = get_video(video_id, refresh: false)
-    return true unless Invidious::Lightious::ShortsPolicy.short?(video)
-
-    Invidious::Database::Lightious.mark_video_as_short(profile.id, video_id, Time.utc)
-    false
-  rescue ex
-    # Content of unknown form is omitted rather than risking short-form content
-    # crossing the Lightious boundary.
-    LOGGER.warn("Lightious omitted unclassified video #{video_id}: #{ex.message}")
-    false
   end
 
   private def short_form_denied(

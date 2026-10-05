@@ -65,10 +65,13 @@ profile and included in device sync as `channelFeedLimit` and `hideWatched`.
 The feed uses only the first uploads/streams source pages; it does not crawl the
 archive to fill gaps. Release dates use upstream metadata, which can be
 approximate; equal relative-date groups keep their source's newest-first order.
-For age-gated channel fallbacks, only the first five candidates per source are
-resolved for real publication metadata because playlist dates are synthetic.
-Missing metadata makes that channel retryable instead of inventing dates. Live
-broadcasts, upcoming premieres, Shorts, and known quarantined IDs are excluded. Channel metadata is cached for up to five minutes,
+For age-gated channel fallbacks, playlist metadata cannot identify Shorts, so
+each candidate from the bounded head is resolved against real video metadata
+before it may occupy a release-window slot; confirmed Shorts are quarantined
+and skipped rather than consuming a window slot. Missing metadata makes that
+channel retryable instead of inventing dates. Live broadcasts, upcoming
+premieres, Shorts, and known quarantined IDs never occupy a window slot or
+fill one after selection. Channel metadata is cached for up to five minutes,
 with a maximum of 256 channels and 60 entries per channel. At most two channels
 are fetched concurrently for a feed request. A 60-second collection deadline
 returns successful channels and identifies failed or unfinished channels in
