@@ -14,6 +14,11 @@ module Invidious::Routes::Embed
         end
 
         first_playlist_video = videos[0].as(PlaylistVideo)
+
+        if Invidious::Lightious::WebLibraryAccess.web_library? &&
+           !Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, playlist.ucid.to_s)
+          return error_template(404, "This playlist does not exist.")
+        end
       rescue ex : NotFoundException
         return error_template(404, ex)
       rescue ex
@@ -75,6 +80,11 @@ module Invidious::Routes::Embed
           end
 
           first_playlist_video = videos[0].as(PlaylistVideo)
+
+          if Invidious::Lightious::WebLibraryAccess.web_library? &&
+             !Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, playlist.ucid.to_s)
+            return error_template(404, "This playlist does not exist.")
+          end
         rescue ex : NotFoundException
           return error_template(404, ex)
         rescue ex
@@ -138,6 +148,10 @@ module Invidious::Routes::Embed
       return error_template(404, ex)
     rescue ex
       return error_template(500, ex)
+    end
+
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_video?(env, video.id, video.ucid)
+      return error_template(404, "This video is not in your library.")
     end
 
     if preferences.annotations_subscribed &&

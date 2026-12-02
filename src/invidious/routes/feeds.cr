@@ -61,7 +61,32 @@ module Invidious::Routes::Feeds
     templated "feeds/trending"
   end
 
+  # Library-only web UI: the home page is the curated recent-release feed.
+  def self.library(env)
+    locale = env.get("preferences").as(Preferences).locale
+    user = env.get?("user").try &.as(User)
+    return env.redirect "/login?referer=#{URI.encode_www_form(env.request.resource)}" unless user
+
+    profile = Invidious::Lightious::WebLibraryAccess.profile_for(user)
+    feed = Invidious::Lightious::WebLibraryAccess.home_feed_for(profile)
+
+    saved_cards = feed.saved_items.map { |item| Invidious::Lightious::WebLibraryAccess.card_for(item) }
+    saved_ids = feed.saved_items.map(&.video_id)
+    cards = feed.entries.reject { |entry| saved_ids.includes?(entry.id) }
+      .map { |entry| Invidious::Lightious::WebLibraryAccess.card_for(entry) }
+
+    failed_channel_ids = feed.failed_channel_ids
+    env.response.headers["Cache-Control"] = "no-store"
+
+    templated "feeds/library"
+  end
+
   def self.subscriptions(env)
+    # Stable bookmark URL for the curated feed.
+    if Invidious::Lightious::WebLibraryAccess.web_library?
+      return self.library(env)
+    end
+
     locale = env.get("preferences").as(Preferences).locale
 
     user = env.get? "user"

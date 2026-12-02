@@ -8,6 +8,13 @@ module Invidious::Routes::API::Manifest
     id = env.params.url["id"]
     region = env.params.query["region"]?
 
+    # The manifest exposes playable sources, so it needs the same grant as the
+    # watch page already rendering it. `/api/manifest/*` is not part of the
+    # `/api/v1/*` allowlist, so this route must check for itself.
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_video?(env, id)
+      return error_template(404, "This video is not in your library.")
+    end
+
     if CONFIG.invidious_companion.present?
       invidious_companion = CONFIG.invidious_companion.sample
       return env.redirect "#{invidious_companion.public_url}/api/manifest/dash/id/#{id}?#{env.params.query}"

@@ -12,13 +12,23 @@
 <%= Invidious::Frontend::SearchFilters.generate(query.filters, query.text, query.page, locale) %>
 <hr/>
 
+<% if env.get?("web_library_search") %>
+<div class="h-box">
+    <p>Results are limited to the videos and channels in your library.</p>
+</div>
+<% end %>
+
 
 <%- if items.empty? -%>
 <div class="h-box no-results-error">
     <div>
+        <% if env.get?("web_library_search") %>
+        No results. Nothing in your library matches this search. <a href="/lightious/library">Edit your library</a>
+        <% else %>
         <%= I18n.translate(locale, "search_message_no_results") %><br/><br/>
         <%= I18n.translate(locale, "search_message_change_filters_or_query") %><br/><br/>
         <%= I18n.translate(locale, "search_message_use_another_instance", redirect_url) %>
+        <% end %>
     </div>
 </div>
 <%- else -%>

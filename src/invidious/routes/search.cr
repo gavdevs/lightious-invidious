@@ -76,6 +76,19 @@ module Invidious::Routes::Search
         return error_template(500, ex)
       end
 
+      # Library-only web UI: keep results the saved library grants, and drop
+      # playlists outright since they only lead to foreign videos.
+      if CONFIG.lightious.enabled && CONFIG.lightious.web_library
+        if user
+          scope = Invidious::Lightious::WebLibraryAccess.scope_for(user.as(User))
+          items = Invidious::Lightious::WebLibrary.filter_search(scope, items)
+          env.set "web_library_search", true
+        else
+          items = [] of SearchItem
+          env.set "web_library_search", true
+        end
+      end
+
       redirect_url = Invidious::Frontend::Misc.redirect_url(env)
 
       # Pagination

@@ -428,6 +428,15 @@ module Invidious::Routes::Playlists
       else
         items = get_playlist_videos(playlist, offset: (page - 1) * 200)
       end
+
+      # A YouTube playlist is a discovery surface: in the library-only web UI
+      # it is visible only when its owning channel is saved. Invidious
+      # playlists (the account's own data) are untouched above.
+      if Invidious::Lightious::WebLibraryAccess.web_library? && !playlist.is_a?(InvidiousPlaylist)
+        unless Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, playlist.ucid)
+          return error_template(404, "This playlist does not exist.")
+        end
+      end
     rescue ex
       return error_template(500, "Error encountered while retrieving playlist videos.<br>#{ex.message}")
     end
@@ -448,6 +457,11 @@ module Invidious::Routes::Playlists
 
   def self.mix(env)
     locale = env.get("preferences").as(Preferences).locale
+
+    # Mixes are generated discovery feeds with no saved-channel identity.
+    if Invidious::Lightious::WebLibraryAccess.web_library?
+      return error_template(404, "This mix does not exist.")
+    end
 
     rdid = env.params.query["list"]?
     if !rdid

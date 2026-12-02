@@ -228,6 +228,30 @@ depth; they are no longer the only barrier preventing direct generic
 Invidious-route use. Set `lightious.lockdown: false` only for an intentional
 combined Lightious and ordinary Invidious deployment.
 
+## Library-only web UI
+
+`lightious.web_library: true` runs the ordinary Invidious browser UI over the
+signed-in account's Lightious library instead of over YouTube discovery. It is
+valid only with `lightious.enabled: true` and `lightious.lockdown: false`; any
+other combination is a startup error.
+
+Library scope is the account's Lightious profile, so the web UI and a paired
+phone share one library by construction. Home is a fixed recent-release window
+per saved channel plus the explicitly saved videos; search, channel pages, and
+playback are limited to saved channels and saved videos, and every other
+entity or discovery route is a 404. Anonymous browser requests to those routes
+redirect to `/login`.
+
+`/api/v1/*` fails closed: only the account's own data (`/api/v1/auth/*`, its
+Invidious playlists), `/api/v1/stats`, and video/channel entity routes that
+check the library grant are reachable. Video authorization reuses metadata the
+route already fetched or the cached video row, so no route adds a YouTube
+request to decide access. `/videoplayback` stays open because its URLs are
+signed and only produced by allowed watch pages.
+
+The lockdown handler and this mode are mutually exclusive by configuration, so
+a `lockdown: true` deployment (the phone instance) is unaffected.
+
 ## Fork surface
 
 Keep additions in these namespaces and tables:

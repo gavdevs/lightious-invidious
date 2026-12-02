@@ -266,6 +266,13 @@ module Invidious::Routes::Channels
     id = env.params.url["id"]
     ucid = env.params.query["ucid"]?
 
+    # A post is authorized by its own channel when the link supplies one.
+    if Invidious::Lightious::WebLibraryAccess.web_library?
+      unless ucid && Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, ucid)
+        return error_template(404, "This post does not exist.")
+      end
+    end
+
     preferences = env.get("preferences").as(Preferences)
 
     locale = preferences.locale
@@ -352,9 +359,15 @@ module Invidious::Routes::Channels
 
     begin
       resolved_url = YoutubeAPI.resolve_url("https://www.youtube.com#{env.request.path}#{yt_url_params.size > 0 ? "?#{yt_url_params}" : ""}")
-      ucid = resolved_url["endpoint"]["browseEndpoint"]["browseId"]
+      ucid = resolved_url["endpoint"]["browseEndpoint"]["browseId"].as_s
     rescue ex : InfoException | KeyError
       return error_template(404, I18n.translate(locale, "This channel does not exist."))
+    end
+
+    # `c/:name` and friends resolve to a ucid first, then obey the same library
+    # gate as `/channel/:ucid`.
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, ucid)
+      return error_template(404, "This channel does not exist.")
     end
 
     selected_tab = env.params.url["tab"]?
@@ -388,6 +401,12 @@ module Invidious::Routes::Channels
 
   def self.live(env)
     locale = env.get("preferences").as(Preferences).locale
+
+    # These routes take a handle or post ID rather than a saved channel ID, so
+    # they cannot be authorized without an extra lookup. Fail closed instead.
+    if Invidious::Lightious::WebLibraryAccess.web_library?
+      return error_template(404, "This channel does not exist.")
+    end
 
     # Appears to be a bug in routing, having several routes configured
     # as `/a/:a`, `/b/:a`, `/c/:a` results in 404
@@ -431,6 +450,12 @@ module Invidious::Routes::Channels
 
     ucid = env.params.url["ucid"]
     continuation = env.params.query["continuation"]?
+
+    # Library-only web UI: a channel exists on this instance only when it is a
+    # saved whole channel. The check runs before any upstream metadata fetch.
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, ucid)
+      return error_template(404, "This channel does not exist.")
+    end
 
     begin
       channel = get_about_info(ucid)

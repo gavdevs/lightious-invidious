@@ -123,6 +123,16 @@ module Invidious::Routes::BeforeAll
     preferences.locale = locale
     env.set "preferences", preferences
 
+    # Library-only web UI: a browser route that reads the curated library must
+    # sign in first. This runs after the SID cookie resolved `user`, so it only
+    # catches genuinely anonymous visits and leaves the login page itself alone.
+    if CONFIG.lightious.enabled && CONFIG.lightious.web_library &&
+       !env.get?("user") &&
+       Invidious::Lightious::WebLibrary.requires_sign_in?(env.request.method, env.request.path)
+      referer = env.request.resource
+      return env.redirect "/login?referer=#{URI.encode_www_form(referer)}"
+    end
+
     # Allow media resources to be loaded from google servers
     # TODO: check if *.youtube.com can be removed
     #

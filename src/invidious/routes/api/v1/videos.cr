@@ -21,6 +21,10 @@ module Invidious::Routes::API::V1::Videos
       return error_json(500, ex)
     end
 
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_video?(env, video.id, video.ucid)
+      return error_json(404, "Video does not exist.")
+    end
+
     return JSON.build do |json|
       Invidious::JSONify::APIv1.video(video, json, locale: locale, proxy: proxy)
     end
@@ -50,6 +54,10 @@ module Invidious::Routes::API::V1::Videos
       haltf env, 404
     rescue ex
       haltf env, 500
+    end
+
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_video?(env, video.id, video.ucid)
+      haltf env, 404
     end
 
     captions = video.captions
@@ -328,6 +336,10 @@ module Invidious::Routes::API::V1::Videos
     env.response.content_type = "application/json"
 
     id = env.params.url["id"]
+
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_video?(env, id)
+      return error_json(404, "Video does not exist.")
+    end
 
     source = env.params.query["source"]?
     source ||= "youtube"

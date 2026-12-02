@@ -60,6 +60,17 @@ module Invidious::Routes::Watch
       return error_template(500, ex)
     end
 
+    # Authorization reuses the metadata just fetched: no extra YouTube request.
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_video?(env, video.id, video.ucid)
+      return error_template(404, "This video is not in your library.")
+    end
+
+    # The related sidebar is a discovery surface: it would list channels and
+    # videos outside the library. Hide it rather than 404 each click.
+    if Invidious::Lightious::WebLibraryAccess.web_library?
+      params.related_videos = false
+    end
+
     if preferences.annotations_subscribed &&
        subscriptions.includes?(video.ucid) &&
        (env.params.query["iv_load_policy"]? || "1") == "1"

@@ -217,6 +217,7 @@ end
 
 Kemal.config.powered_by_header = false
 add_handler LightiousLockdownHandler.new
+add_handler LightiousWebLibraryHandler.new
 add_handler FilteredCompressHandler.new
 add_handler APIHandler.new
 add_handler DisableAbusableAPIHandler.new

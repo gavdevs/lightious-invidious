@@ -282,12 +282,21 @@ module Invidious::Routes::VideoPlayback
   # YouTube /videoplayback links expire after 6 hours,
   # so we have a mechanism here to redirect to the latest version
   def self.latest_version(env)
+    id = env.params.query["id"]?
+
+    # Authorize before anything is resolved or redirected. The video cache row
+    # supplies the canonical channel; no YouTube request is added.
+    if Invidious::Lightious::WebLibraryAccess.web_library?
+      unless id && Invidious::Lightious::WebLibraryAccess.request_allows_video?(env, id)
+        return error_template(404, "This video is not in your library.")
+      end
+    end
+
     if CONFIG.invidious_companion.present?
       invidious_companion = CONFIG.invidious_companion.sample
       return env.redirect "#{invidious_companion.public_url}/latest_version?#{env.params.query}"
     end
 
-    id = env.params.query["id"]?
     itag = env.params.query["itag"]?.try &.to_i?
 
     # Sanity checks
@@ -314,6 +323,10 @@ module Invidious::Routes::VideoPlayback
       return error_template(404, ex)
     rescue ex
       return error_template(500, ex)
+    end
+
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_video?(env, video.id, video.ucid)
+      return error_template(404, "This video is not in your library.")
     end
 
     if itag.nil?

@@ -1,3 +1,4 @@
+require "./lightious/web_library"
 require "./lightious/security_inputs"
 
 struct DBConfig
@@ -120,6 +121,7 @@ class Config
 
     property enabled : Bool = false
     property lockdown : Bool = true
+    property web_library : Bool = false
     property pairing_ttl_minutes : Int32 = 10
     property security : SecurityConfig = SecurityConfig.from_yaml("")
 
@@ -405,6 +407,16 @@ class Config
         end
         security.turnstile_hostname = normalized_hostname
       end
+    end
+    # Library-only web UI needs ordinary browser routing, so this combination
+    # is a startup error rather than a silently inert flag.
+    if message = Invidious::Lightious::WebLibrary.validate(
+         config.lightious.enabled,
+         config.lightious.lockdown,
+         config.lightious.web_library,
+       )
+      puts message
+      exit(1)
     end
 
     if config.invidious_companion.present?

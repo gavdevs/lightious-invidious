@@ -113,11 +113,18 @@ db:
 ## Pairing and login limits are also enforced in-process; mirror them at the
 ## trusted reverse proxy before exposing this service publicly.
 ##
-## Default: disabled, 10-minute pairing lifetime, no public URL
+## `web_library: true` turns a lockdown-disabled instance into a library-only
+## web UI: home is the signed-in account's recent release feed, search and
+## channel pages are limited to saved channels, and every other entity route
+## is a 404. It requires `enabled: true` and `lockdown: false`; any other
+## combination stops the process at config load.
+##
+## Default: disabled, 10-minute pairing lifetime, no public URL, library-only UI off
 ##
 #lightious:
 #  enabled: false
 #  lockdown: true
+#  web_library: false
 #  pairing_ttl_minutes: 10
 #  public_url: "https://lightious.example.com"
 #  security:

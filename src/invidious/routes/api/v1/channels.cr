@@ -1,7 +1,15 @@
 module Invidious::Routes::API::V1::Channels
   # Macro to avoid duplicating some code below
   # This sets the `channel` variable, or handles Exceptions.
+  #
+  # In the library-only web UI every channel endpoint resolves the same grant:
+  # a non-library channel is a 404 before any upstream YouTube call runs, so no
+  # channel route can leak metadata for content outside the saved set.
   private macro get_channel
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, ucid)
+      return error_json(404, "This channel does not exist.")
+    end
+
     begin
       channel = get_about_info(ucid)
     rescue ex : ChannelRedirect
@@ -404,6 +412,12 @@ module Invidious::Routes::API::V1::Channels
 
     ucid = env.params.url["ucid"]
 
+    # This handler does not use the `get_channel` macro, so it repeats the
+    # grant check before any upstream fetch.
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, ucid)
+      return error_json(404, "This channel does not exist.")
+    end
+
     thin_mode = env.params.query["thin_mode"]?
     thin_mode = thin_mode == "true"
 
@@ -441,6 +455,12 @@ module Invidious::Routes::API::V1::Channels
       ucid = ucid.to_s
     end
 
+    # `/api/v1/channels/*` is allowlisted for the route-level grant check, so
+    # post endpoints must resolve their own channel before any fetch.
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, ucid.to_s)
+      return error_json(404, "This post does not exist.")
+    end
+
     begin
       fetch_channel_community_post(ucid, id, locale, format, thin_mode)
     rescue ex
@@ -467,9 +487,16 @@ module Invidious::Routes::API::V1::Channels
 
     case continuation
     when nil, ""
-      ucid = env.params.query["ucid"]
+      ucid = env.params.query["ucid"].to_s
+      unless Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, ucid)
+        return error_json(404, "This post does not exist.")
+      end
       comments = Comments.fetch_community_post_comments(ucid, id, sort_by: sort_by)
     else
+      # A bare continuation has no channel identity to authorize.
+      if Invidious::Lightious::WebLibraryAccess.web_library?
+        return error_json(404, "This post does not exist.")
+      end
       comments = YoutubeAPI.browse(continuation: continuation)
     end
     return Comments.parse_youtube(id, comments, format, locale, thin_mode, is_post: true)
@@ -518,6 +545,12 @@ module Invidious::Routes::API::V1::Channels
     # `Search::Query` initializer (in this case, an URL segment)
     query.channel = env.params.url["ucid"]
 
+    # Channel search reaches the full channel catalog, so it is allowed only
+    # for a saved whole channel.
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, query.channel)
+      return error_json(404, "This channel does not exist.")
+    end
+
     begin
       search_results = query.process
     rescue ex
@@ -539,6 +572,10 @@ module Invidious::Routes::API::V1::Channels
   def self.channel_comments_redirect(env)
     env.response.content_type = "application/json"
     ucid = env.params.url["ucid"]
+
+    unless Invidious::Lightious::WebLibraryAccess.request_allows_channel?(env, ucid)
+      return error_json(404, "This channel does not exist.")
+    end
 
     env.response.headers["Location"] = "/api/v1/channels/#{ucid}/community?#{env.params.query}"
     env.response.status_code = 301

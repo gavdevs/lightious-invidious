@@ -52,6 +52,13 @@
                                 <% end %>
                             </a>
                         </div>
+                        <% if CONFIG.lightious.enabled && CONFIG.lightious.web_library %>
+                        <div class="pure-u-1-4">
+                            <a id="library_link" title="Library" href="/lightious/library" class="pure-menu-heading">
+                                <i class="icon ion-ios-albums"></i>
+                            </a>
+                        </div>
+                        <% else %>
                         <div class="pure-u-1-4">
                             <a id="notification_ticker" title="<%= I18n.translate(locale, "Subscriptions") %>" href="/feed/subscriptions" class="pure-menu-heading">
                                 <% notification_count = env.get("user").as(Invidious::User).notifications.size %>
@@ -62,6 +69,7 @@
                                 <% end %>
                             </a>
                         </div>
+                        <% end %>
                         <div class="pure-u-1-4">
                             <a title="<%= I18n.translate(locale, "Preferences") %>" href="/preferences?referer=<%= env.get?("current_page") %>" class="pure-menu-heading">
                                 <i class="icon ion-ios-cog"></i>

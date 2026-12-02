@@ -6,6 +6,10 @@ module Invidious::Routes::Misc
     locale = preferences.locale
     user = env.get? "user"
 
+    # The library-only web UI has a single home: the curated feed.
+    if CONFIG.lightious.enabled && CONFIG.lightious.web_library
+      return Invidious::Routes::Feeds.library(env)
+    end
     case preferences.default_home
     when "Popular"
       env.redirect "/feed/popular"

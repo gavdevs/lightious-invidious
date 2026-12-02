@@ -1,0 +1,65 @@
+<% content_for "header" do %>
+<title>Library - Invidious</title>
+<% end %>
+
+<div class="pure-g h-box">
+    <div class="pure-u-1-3">
+        <h3>Library</h3>
+    </div>
+    <div class="pure-u-1-3">
+        <h3 style="text-align:center">
+            <a href="/lightious/library">Edit library</a>
+        </h3>
+    </div>
+    <div class="pure-u-1-3">
+        <h3 style="text-align:right">
+            <a href="/lightious">Phone settings</a>
+        </h3>
+    </div>
+</div>
+
+<p class="h-box">Only videos from your library are available on this instance.</p>
+
+<% if !failed_channel_ids.empty? %>
+    <div class="h-box">
+        <p>Some saved channels could not be refreshed. Reload to retry.</p>
+    </div>
+<% end %>
+
+<% if !saved_cards.empty? %>
+    <div class="h-box">
+        <h3>Saved videos</h3>
+    </div>
+
+    <div class="pure-g">
+    <% saved_cards.each do |item| %>
+        <%= rendered "components/item" %>
+    <% end %>
+    </div>
+
+    <div class="h-box">
+        <hr>
+    </div>
+<% end %>
+
+<% if cards.empty? && saved_cards.empty? %>
+    <div class="h-box no-results-error">
+        <div>
+            Nothing is saved yet. <a href="/lightious/library">Edit your library</a> to add videos or channels.
+        </div>
+    </div>
+<% else %>
+    <% if !cards.empty? %>
+        <div class="h-box">
+            <h3>Recent releases</h3>
+        </div>
+
+        <div class="pure-g">
+        <% cards.each do |item| %>
+            <%= rendered "components/item" %>
+        <% end %>
+        </div>
+    <% end %>
+<% end %>
+
+<script src="/js/watched_indicator.js"></script>
