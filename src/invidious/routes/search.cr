@@ -52,6 +52,11 @@ module Invidious::Routes::Search
     query = Invidious::Search::Query.new(uri_params, :regular, region)
 
     if query.empty?
+      # The library-only web UI has no search box; send an empty search home.
+      if CONFIG.lightious.enabled && CONFIG.lightious.web_library
+        return env.redirect "/"
+      end
+
       # Display the full page search box implemented in #1977
       env.set "search", ""
       templated "search_homepage", navbar_search: false
