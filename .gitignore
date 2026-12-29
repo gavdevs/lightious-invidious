@@ -8,6 +8,7 @@
 /sentry
 /config/config.yml
 /.env
+node_modules/
 
 # direnv directory used for the Nix Flake.
 .direnv

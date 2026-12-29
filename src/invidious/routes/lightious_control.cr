@@ -28,7 +28,7 @@ module Invidious::Routes::LightiousControl
       Time.utc,
     )
     devices = Invidious::Database::Lightious.devices_for_account(user.email)
-    csrf_token = generate_response(sid, CSRF_SCOPE, HMAC_KEY)
+    csrf_token = Invidious::Helpers::Tokens.generate_response(sid, CSRF_SCOPE, HMAC_KEY)
     notice = notice_text(env.params.query["notice"]?)
     env.response.headers["Cache-Control"] = "no-store"
 
@@ -96,7 +96,7 @@ module Invidious::Routes::LightiousControl
       end
     end
 
-    csrf_token = generate_response(sid.as(String), CSRF_SCOPE, HMAC_KEY)
+    csrf_token = Invidious::Helpers::Tokens.generate_response(sid.as(String), CSRF_SCOPE, HMAC_KEY)
     notice = notice_text(env.params.query["notice"]?)
     env.response.headers["Cache-Control"] = "no-store"
 
@@ -108,15 +108,15 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     search_query = env.params.body["q"]?.to_s.strip
     search_type = normalized_search_type(env.params.body["type"]?)
     search_page = normalized_page(env.params.body["page"]?)
-    return error_template(400, "Enter a search query first.") if search_query.empty?
+    return Errors.error_template(400, "Enter a search query first.") if search_query.empty?
     if search_query.bytesize > MAX_SEARCH_QUERY_BYTES
-      return error_template(400, "That search is too long.")
+      return Errors.error_template(400, "That search is too long.")
     end
 
     raw_selections = if single = env.params.body["single_selection"]?
@@ -136,13 +136,13 @@ module Invidious::Routes::LightiousControl
       return
     end
     if raw_selections.size > MAX_LIBRARY_SELECTIONS
-      return error_template(400, "Choose no more than #{MAX_LIBRARY_SELECTIONS} results at once.")
+      return Errors.error_template(400, "Choose no more than #{MAX_LIBRARY_SELECTIONS} results at once.")
     end
 
     selections = [] of Invidious::Lightious::LibrarySelection::Entry
     raw_selections.each do |value|
       selection = Invidious::Lightious::LibrarySelection.parse(value)
-      return error_template(400, "One of the selected results is invalid.") unless selection
+      return Errors.error_template(400, "One of the selected results is invalid.") unless selection
       selections << selection
     end
 
@@ -150,17 +150,17 @@ module Invidious::Routes::LightiousControl
     expected_kind = case selection_kind
                     when "video"   then Invidious::Lightious::LibrarySelection::Kind::Video
                     when "channel" then Invidious::Lightious::LibrarySelection::Kind::Channel
-                    else                return error_template(400, "Choose videos or channels to add.")
+                    else                return Errors.error_template(400, "Choose videos or channels to add.")
                     end
     unless selections.all? { |selection| selection.kind == expected_kind }
-      return error_template(400, "Videos and channels must be added separately.")
+      return Errors.error_template(400, "Videos and channels must be added separately.")
     end
 
     preferences = env.get("preferences").as(Preferences)
     begin
       raw_results = run_search(search_query, search_type, search_page, preferences.region)
     rescue ex
-      return error_template(502, ex)
+      return Errors.error_template(502, ex)
     end
 
     available = {} of String => SearchItem
@@ -173,13 +173,13 @@ module Invidious::Routes::LightiousControl
       end
     end
     unless selections.all? { |selection| available.has_key?(selection.key) }
-      return error_template(409, "The search results changed. Search again and retry your selection.")
+      return Errors.error_template(409, "The search results changed. Search again and retry your selection.")
     end
 
     profile = Invidious::Database::Lightious.ensure_profile(user.email, Random::Secure.hex(16), Time.utc)
     saved_count = if expected_kind.video?
                     action = Invidious::Lightious::LibraryAction.parse_video(env.params.body["library_action"]?)
-                    return error_template(400, "Choose where the selected videos should go.") unless action
+                    return Errors.error_template(400, "Choose where the selected videos should go.") unless action
                     playlist_id = validated_playlist_id(profile.id, env.params.body["playlist_id"]?) if action.destination.includes_playlist?
                     if action.destination.includes_playlist? && !playlist_id
                       return redirect_library_search(env, search_query, search_type, search_page, "playlist-required")
@@ -209,7 +209,7 @@ module Invidious::Routes::LightiousControl
                     result.try(&.items_saved) || 0
                   else
                     policy = Invidious::Lightious::LibraryAction.parse_channel(env.params.body["library_action"]?)
-                    return error_template(400, "Choose audio or video for the selected channels.") unless policy
+                    return Errors.error_template(400, "Choose audio or video for the selected channels.") unless policy
                     selections.count do |selection|
                       item = available[selection.key].as(SearchChannel)
                       Invidious::Database::Lightious.upsert_channel(
@@ -224,7 +224,7 @@ module Invidious::Routes::LightiousControl
                     end
                   end
 
-    return error_template(500, "Could not add the selected results.") if saved_count == 0
+    return Errors.error_template(500, "Could not add the selected results.") if saved_count == 0
 
     redirect_library_search(env, search_query, search_type, search_page, "library")
   end
@@ -248,7 +248,7 @@ module Invidious::Routes::LightiousControl
         .items_for_playlist(playlist.id, profile.id).size
     end
     total_playlist_items = playlist_item_counts.values.sum
-    csrf_token = generate_response(sid.as(String), CSRF_SCOPE, HMAC_KEY)
+    csrf_token = Invidious::Helpers::Tokens.generate_response(sid.as(String), CSRF_SCOPE, HMAC_KEY)
     notice = notice_text(env.params.query["notice"]?)
     env.response.headers["Cache-Control"] = "no-store"
 
@@ -270,7 +270,7 @@ module Invidious::Routes::LightiousControl
     )
     playlist = Invidious::Database::Lightious.playlists_for_profile(profile.id)
       .find { |candidate| candidate.id == env.params.url["id"] }
-    return error_template(404, "Playlist not found.") unless playlist
+    return Errors.error_template(404, "Playlist not found.") unless playlist
 
     playlist_items = Invidious::Database::Lightious.items_for_playlist(playlist.id, profile.id)
     search_query = env.params.query["q"]?.to_s.strip
@@ -290,7 +290,7 @@ module Invidious::Routes::LightiousControl
       end
     end
 
-    csrf_token = generate_response(sid.as(String), CSRF_SCOPE, HMAC_KEY)
+    csrf_token = Invidious::Helpers::Tokens.generate_response(sid.as(String), CSRF_SCOPE, HMAC_KEY)
     notice = notice_text(env.params.query["notice"]?)
     env.response.headers["Cache-Control"] = "no-store"
 
@@ -302,11 +302,11 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     name = normalized_playlist_name(env.params.body["name"]?)
-    return error_template(400, "Enter a playlist name.") unless name
+    return Errors.error_template(400, "Enter a playlist name.") unless name
 
     Invidious::Database::Lightious.ensure_profile(user.email, Random::Secure.hex(16), Time.utc)
     playlist_id = Random::Secure.hex(16)
@@ -316,7 +316,7 @@ module Invidious::Routes::LightiousControl
       name,
       Time.utc,
     )
-    return error_template(500, "Could not create the playlist.") unless created
+    return Errors.error_template(500, "Could not create the playlist.") unless created
 
     env.redirect "/lightious/playlists/#{playlist_id}?notice=playlist-created"
   end
@@ -326,17 +326,17 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     name = normalized_playlist_name(env.params.body["name"]?)
-    return error_template(400, "Enter a playlist name.") unless name
+    return Errors.error_template(400, "Enter a playlist name.") unless name
 
     profile = Invidious::Database::Lightious.profile_for_account(user.email)
-    return error_template(404, "Lightious profile not found.") unless profile
+    return Errors.error_template(404, "Lightious profile not found.") unless profile
     playlist = Invidious::Database::Lightious.playlists_for_profile(profile.id)
       .find { |candidate| candidate.id == env.params.url["id"] }
-    return error_template(404, "Playlist not found.") unless playlist
+    return Errors.error_template(404, "Playlist not found.") unless playlist
 
     if playlist.name != name
       renamed = Invidious::Database::Lightious.rename_playlist(
@@ -345,7 +345,7 @@ module Invidious::Routes::LightiousControl
         name,
         Time.utc,
       )
-      return error_template(500, "Could not rename the playlist.") unless renamed
+      return Errors.error_template(500, "Could not rename the playlist.") unless renamed
     end
 
     env.redirect "/lightious/playlists/#{playlist.id}?notice=playlist-renamed#playlist-settings"
@@ -357,37 +357,37 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     profile = Invidious::Database::Lightious.profile_for_account(user.email)
-    return error_template(404, "Lightious profile not found.") unless profile
+    return Errors.error_template(404, "Lightious profile not found.") unless profile
     playlist_id = validated_playlist_id(profile.id, env.params.url["id"])
-    return error_template(404, "Playlist not found.") unless playlist_id
+    return Errors.error_template(404, "Playlist not found.") unless playlist_id
 
     search_query = env.params.body["q"]?.to_s.strip
     search_page = normalized_page(env.params.body["page"]?)
-    return error_template(400, "Enter a search query first.") if search_query.empty?
-    return error_template(400, "That search is too long.") if search_query.bytesize > MAX_SEARCH_QUERY_BYTES
+    return Errors.error_template(400, "Enter a search query first.") if search_query.empty?
+    return Errors.error_template(400, "That search is too long.") if search_query.bytesize > MAX_SEARCH_QUERY_BYTES
 
     action = Invidious::Lightious::LibraryAction.parse_video(env.params.body["library_action"]?)
     unless action && action.destination.includes_playlist?
-      return error_template(400, "Choose playlist-only or playlist-and-library access.")
+      return Errors.error_template(400, "Choose playlist-only or playlist-and-library access.")
     end
 
     selections = parsed_video_selections(env.params.body.fetch_all("selection[]"))
     return redirect_playlist_search(env, playlist_id, search_query, search_page, "selection-required") if selections.empty?
-    return error_template(400, "Choose no more than #{MAX_LIBRARY_SELECTIONS} videos at once.") if selections.size > MAX_LIBRARY_SELECTIONS
+    return Errors.error_template(400, "Choose no more than #{MAX_LIBRARY_SELECTIONS} videos at once.") if selections.size > MAX_LIBRARY_SELECTIONS
 
     preferences = env.get("preferences").as(Preferences)
     begin
       raw_results = run_search(search_query, "video", search_page, preferences.region)
     rescue ex
-      return error_template(502, ex)
+      return Errors.error_template(502, ex)
     end
     available = raw_results.select(SearchVideo).to_h { |item| {item.id, item} }
     unless selections.all? { |selection| available.has_key?(selection.id) }
-      return error_template(409, "The search results changed. Search again and retry your selection.")
+      return Errors.error_template(409, "The search results changed. Search again and retry your selection.")
     end
 
     inputs = selections.map { |selection| item_input(available[selection.id], action.playback_policy) }
@@ -398,7 +398,7 @@ module Invidious::Routes::LightiousControl
       Time.utc,
       playlist_id,
     )
-    return error_template(500, "Could not add the selected videos.") unless result
+    return Errors.error_template(500, "Could not add the selected videos.") unless result
 
     redirect_playlist_search(env, playlist_id, search_query, search_page, "playlist-items")
   end
@@ -409,18 +409,18 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     profile = Invidious::Database::Lightious.profile_for_account(user.email)
-    return error_template(404, "Lightious profile not found.") unless profile
+    return Errors.error_template(404, "Lightious profile not found.") unless profile
     playlist_id = validated_playlist_id(profile.id, env.params.url["id"])
-    return error_template(404, "Playlist not found.") unless playlist_id
+    return Errors.error_template(404, "Playlist not found.") unless playlist_id
 
     requested_ids = env.params.body.fetch_all("item_ids[]").uniq
     current_ids = Invidious::Database::Lightious.items_for_playlist(playlist_id, profile.id).map(&.id)
     selected_ids = validated_owned_ids(requested_ids, current_ids)
-    return error_template(400, "Choose at least one video from this playlist.") unless selected_ids
+    return Errors.error_template(400, "Choose at least one video from this playlist.") unless selected_ids
 
     selected_ids.each do |item_id|
       Invidious::Database::Lightious.remove_playlist_item(user.email, playlist_id, item_id, Time.utc)
@@ -433,7 +433,7 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     deleted = Invidious::Database::Lightious.delete_playlist(
@@ -441,7 +441,7 @@ module Invidious::Routes::LightiousControl
       env.params.url["id"],
       Time.utc,
     )
-    return error_template(404, "Playlist not found.") unless deleted
+    return Errors.error_template(404, "Playlist not found.") unless deleted
 
     env.redirect "/lightious/playlists?notice=playlist-deleted"
   end
@@ -451,14 +451,14 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     profile = Invidious::Database::Lightious.profile_for_account(user.email)
-    return error_template(404, "Lightious profile not found.") unless profile
+    return Errors.error_template(404, "Lightious profile not found.") unless profile
     available_ids = Invidious::Database::Lightious.visible_items_for_profile(profile.id).map(&.id)
     selected_ids = validated_owned_ids(env.params.body.fetch_all("item_ids[]"), available_ids)
-    return error_template(400, "Choose at least one video to update.") unless selected_ids
+    return Errors.error_template(400, "Choose at least one video to update.") unless selected_ids
 
     notice = "video-bulk"
     case env.params.body["bulk_action"]?.to_s
@@ -467,14 +467,14 @@ module Invidious::Routes::LightiousControl
       Invidious::Database::Lightious.bulk_update_item_policy(user.email, selected_ids, policy, Time.utc)
     when "playlist"
       playlist_id = validated_playlist_id(profile.id, env.params.body["playlist_id"]?)
-      return error_template(400, "Choose a playlist.") unless playlist_id
+      return Errors.error_template(400, "Choose a playlist.") unless playlist_id
       Invidious::Database::Lightious.add_playlist_items(user.email, playlist_id, selected_ids, Time.utc)
       notice = "video-playlist"
     when "remove"
       selected_ids.each { |item_id| Invidious::Database::Lightious.remove_item_from_library(user.email, item_id, Time.utc) }
       notice = "video-removed"
     else
-      return error_template(400, "Choose a valid video action.")
+      return Errors.error_template(400, "Choose a valid video action.")
     end
 
     env.redirect "/lightious/library?notice=#{notice}#videos"
@@ -485,14 +485,14 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     profile = Invidious::Database::Lightious.profile_for_account(user.email)
-    return error_template(404, "Lightious profile not found.") unless profile
+    return Errors.error_template(404, "Lightious profile not found.") unless profile
     available_ids = Invidious::Database::Lightious.channels_for_profile(profile.id).map(&.id)
     selected_ids = validated_owned_ids(env.params.body.fetch_all("channel_ids[]"), available_ids)
-    return error_template(400, "Choose at least one channel to update.") unless selected_ids
+    return Errors.error_template(400, "Choose at least one channel to update.") unless selected_ids
 
     case env.params.body["bulk_action"]?.to_s
     when "audio", "video"
@@ -503,7 +503,7 @@ module Invidious::Routes::LightiousControl
       selected_ids.each { |channel_id| Invidious::Database::Lightious.delete_channel(user.email, channel_id, Time.utc) }
       notice = "channel-removed"
     else
-      return error_template(400, "Choose a valid channel action.")
+      return Errors.error_template(400, "Choose a valid channel action.")
     end
 
     env.redirect "/lightious/library?notice=#{notice}#channels"
@@ -517,15 +517,15 @@ module Invidious::Routes::LightiousControl
     return redirect_to_login(env, env.request.resource) unless user && sid
 
     ucid = env.params.url["ucid"]
-    return error_template(404, "Channel not found.") unless valid_channel_id?(ucid)
+    return Errors.error_template(404, "Channel not found.") unless valid_channel_id?(ucid)
     begin
       channel = get_about_info(ucid)
     rescue ex : ChannelRedirect
       return env.redirect "/lightious/channels/#{URI.encode_www_form(ex.channel_id)}"
     rescue ex : NotFoundException
-      return error_template(404, ex)
+      return Errors.error_template(404, ex)
     rescue ex
-      return error_template(502, ex)
+      return Errors.error_template(502, ex)
     end
 
     user = user.as(User)
@@ -568,7 +568,7 @@ module Invidious::Routes::LightiousControl
     end
 
     channel_tab_label = channel_tab_title(channel_tab)
-    csrf_token = generate_response(sid.as(String), CSRF_SCOPE, HMAC_KEY)
+    csrf_token = Invidious::Helpers::Tokens.generate_response(sid.as(String), CSRF_SCOPE, HMAC_KEY)
     notice = notice_text(env.params.query["notice"]?)
     env.response.headers["Cache-Control"] = "no-store"
 
@@ -581,22 +581,22 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     ucid = env.params.url["ucid"]
-    return error_template(404, "Channel not found.") unless valid_channel_id?(ucid)
+    return Errors.error_template(404, "Channel not found.") unless valid_channel_id?(ucid)
     policy = Invidious::Lightious::LibraryAction.parse_channel(env.params.body["library_action"]?)
-    return error_template(400, "Choose audio or video for this channel.") unless policy
+    return Errors.error_template(400, "Choose audio or video for this channel.") unless policy
 
     begin
       channel = get_about_info(ucid)
     rescue ex : ChannelRedirect
       return env.redirect "/lightious/channels/#{URI.encode_www_form(ex.channel_id)}"
     rescue ex : NotFoundException
-      return error_template(404, ex)
+      return Errors.error_template(404, ex)
     rescue ex
-      return error_template(502, ex)
+      return Errors.error_template(502, ex)
     end
 
     Invidious::Database::Lightious.ensure_profile(user.email, Random::Secure.hex(16), Time.utc)
@@ -609,7 +609,7 @@ module Invidious::Routes::LightiousControl
       playback_policy: policy,
       now: Time.utc,
     )
-    return error_template(500, "Could not add this channel.") unless saved
+    return Errors.error_template(500, "Could not add this channel.") unless saved
 
     env.redirect "/lightious/channels/#{channel.ucid}?notice=channel-added"
   end
@@ -620,26 +620,26 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     ucid = env.params.url["ucid"]
-    return error_template(404, "Channel not found.") unless valid_channel_id?(ucid)
+    return Errors.error_template(404, "Channel not found.") unless valid_channel_id?(ucid)
     begin
       channel = get_about_info(ucid)
     rescue ex : ChannelRedirect
       return env.redirect "/lightious/channels/#{URI.encode_www_form(ex.channel_id)}"
     rescue ex
-      return error_template(502, ex)
+      return Errors.error_template(502, ex)
     end
 
     query_text = env.params.body["q"]?.to_s.strip
     page = normalized_page(env.params.body["page"]?)
     tab = normalized_channel_tab(env.params.body["tab"]?, channel)
-    return error_template(400, "That search is too long.") if query_text.bytesize > MAX_SEARCH_QUERY_BYTES
+    return Errors.error_template(400, "That search is too long.") if query_text.bytesize > MAX_SEARCH_QUERY_BYTES
     selections = parsed_video_selections(env.params.body.fetch_all("selection[]"))
     return redirect_channel_view(env, channel.ucid, query_text, tab, page, "selection-required") if selections.empty?
-    return error_template(400, "Choose no more than #{MAX_LIBRARY_SELECTIONS} videos at once.") if selections.size > MAX_LIBRARY_SELECTIONS
+    return Errors.error_template(400, "Choose no more than #{MAX_LIBRARY_SELECTIONS} videos at once.") if selections.size > MAX_LIBRARY_SELECTIONS
 
     preferences = env.get("preferences").as(Preferences)
     begin
@@ -649,15 +649,15 @@ module Invidious::Routes::LightiousControl
                   run_channel_search(channel.ucid, query_text, page, preferences.region).select(SearchVideo)
                 end
     rescue ex
-      return error_template(502, ex)
+      return Errors.error_template(502, ex)
     end
     available = results.to_h { |item| {item.id, item} }
     unless selections.all? { |selection| available.has_key?(selection.id) }
-      return error_template(409, "The channel results changed. Refresh and retry your selection.")
+      return Errors.error_template(409, "The channel results changed. Refresh and retry your selection.")
     end
 
     action = Invidious::Lightious::LibraryAction.parse_video(env.params.body["library_action"]?)
-    return error_template(400, "Choose where the selected videos should go.") unless action
+    return Errors.error_template(400, "Choose where the selected videos should go.") unless action
     profile = Invidious::Database::Lightious.ensure_profile(user.email, Random::Secure.hex(16), Time.utc)
     playlist_id = validated_playlist_id(profile.id, env.params.body["playlist_id"]?) if action.destination.includes_playlist?
     if action.destination.includes_playlist? && !playlist_id
@@ -672,7 +672,7 @@ module Invidious::Routes::LightiousControl
       Time.utc,
       playlist_id,
     )
-    return error_template(500, "Could not add the selected videos.") unless result
+    return Errors.error_template(500, "Could not add the selected videos.") unless result
 
     redirect_channel_view(env, channel.ucid, query_text, tab, page, "channel-videos-added")
   end
@@ -684,7 +684,7 @@ module Invidious::Routes::LightiousControl
     return redirect_to_login(env, "/lightious/pair") unless user && sid
 
     sid = sid.as(String)
-    csrf_token = generate_response(sid, CSRF_SCOPE, HMAC_KEY)
+    csrf_token = Invidious::Helpers::Tokens.generate_response(sid, CSRF_SCOPE, HMAC_KEY)
     user_code = ""
     pending_pairing = nil
     error_message = nil
@@ -701,7 +701,7 @@ module Invidious::Routes::LightiousControl
 
     sid = sid.as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     user_code = env.params.body["user_code"]?.to_s
@@ -710,7 +710,7 @@ module Invidious::Routes::LightiousControl
       Invidious::Database::Lightious.pairing_for_user_code(value, Time.utc)
     end
     error_message = pending_pairing ? nil : "That pairing code is invalid or expired."
-    csrf_token = generate_response(sid, CSRF_SCOPE, HMAC_KEY)
+    csrf_token = Invidious::Helpers::Tokens.generate_response(sid, CSRF_SCOPE, HMAC_KEY)
     env.response.headers["Cache-Control"] = "no-store"
 
     templated "lightious/pair", "lightious/template", navbar_search: false
@@ -725,12 +725,12 @@ module Invidious::Routes::LightiousControl
     user = user.as(User)
     sid = sid.as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     user_code = env.params.body["user_code"]?.to_s
     digest = Invidious::Lightious::Pairing.user_code_digest(HMAC_KEY, user_code)
-    return error_template(400, "That pairing code is invalid or expired.") unless digest
+    return Errors.error_template(400, "That pairing code is invalid or expired.") unless digest
 
     pairing = Invidious::Database::Lightious.claim_pairing(
       digest,
@@ -738,7 +738,7 @@ module Invidious::Routes::LightiousControl
       Random::Secure.hex(16),
       Time.utc,
     )
-    return error_template(409, "That pairing code is invalid, expired, or already used.") unless pairing
+    return Errors.error_template(409, "That pairing code is invalid, expired, or already used.") unless pairing
 
     env.redirect "/lightious?notice=paired"
   end
@@ -748,22 +748,22 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     mode = env.params.body["mode"]?.to_s
-    return error_template(400, "Choose Library or Focused mode.") unless MODES.includes?(mode)
+    return Errors.error_template(400, "Choose Library or Focused mode.") unless MODES.includes?(mode)
 
     limit = env.params.body["channel_feed_limit"]?.try(&.to_i?)
     unless limit && limit.in?(1..Invidious::Lightious::ChannelFeed::MAX_RECENT_LIMIT)
-      return error_template(400, "Choose between 1 and 5 recent videos per channel.")
+      return Errors.error_template(400, "Choose between 1 and 5 recent videos per channel.")
     end
     hide_watched = env.params.body["hide_watched"]? == "true"
 
     profile = Invidious::Database::Lightious.update_experience(
       user.email, mode, limit, hide_watched, Time.utc,
     )
-    return error_template(404, "Lightious profile not found.") unless profile
+    return Errors.error_template(404, "Lightious profile not found.") unless profile
 
     env.redirect "/lightious?notice=mode"
   end
@@ -773,11 +773,11 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     policy = env.params.body["playback_policy"]?.to_s
-    return error_template(400, "Choose a valid playback policy.") unless POLICIES.includes?(policy)
+    return Errors.error_template(400, "Choose a valid playback policy.") unless POLICIES.includes?(policy)
 
     Invidious::Database::Lightious.update_item_policy(
       user.email,
@@ -793,7 +793,7 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     Invidious::Database::Lightious.delete_item(user.email, env.params.url["id"], Time.utc)
@@ -805,11 +805,11 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     policy = env.params.body["playback_policy"]?.to_s
-    return error_template(400, "Choose a valid playback policy.") unless POLICIES.includes?(policy)
+    return Errors.error_template(400, "Choose a valid playback policy.") unless POLICIES.includes?(policy)
 
     Invidious::Database::Lightious.update_channel_policy(
       user.email,
@@ -825,7 +825,7 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     Invidious::Database::Lightious.delete_channel(user.email, env.params.url["ucid"], Time.utc)
@@ -837,7 +837,7 @@ module Invidious::Routes::LightiousControl
     return unless user
     sid = env.get("sid").as(String)
     if error_message = csrf_error(env, sid)
-      return error_template(400, error_message)
+      return Errors.error_template(400, error_message)
     end
 
     Invidious::Database::Lightious.revoke_device(
@@ -858,7 +858,7 @@ module Invidious::Routes::LightiousControl
   end
 
   private def csrf_error(env, sid : String) : String?
-    validate_request(env.params.body["csrf_token"]?, sid, env.request, HMAC_KEY, nil)
+    Invidious::Helpers::Tokens.validate_request(env.params.body["csrf_token"]?, sid, env.request, HMAC_KEY, nil)
     nil
   rescue ex
     ex.message || "Invalid request."

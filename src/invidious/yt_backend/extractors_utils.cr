@@ -17,15 +17,13 @@
 # another nil will be returned.
 def extract_text(item : JSON::Any?) : String?
   if item.nil?
-    return nil
+    return
   end
 
   if text_container = item["simpleText"]?
     return text_container.as_s
   elsif text_container = item["runs"]?
     return text_container.as_a.map(&.["text"].as_s).join("")
-  else
-    nil
   end
 end
 
@@ -64,6 +62,19 @@ def has_verified_badge?(badges : JSON::Any?)
 rescue ex
   LOGGER.debug("Unable to parse owner badges. Got exception: #{ex.message}")
   LOGGER.trace("Owner badges data: #{badges.to_json}")
+
+  return false
+end
+
+def has_unlisted_badge?(badges : JSON::Any?) : Bool
+  return false if badges.nil?
+
+  badges.as_a.any? do |badge|
+    badge.dig?("metadataBadgeRenderer", "icon", "iconType").try &.as_s? == "PRIVACY_UNLISTED"
+  end
+rescue ex
+  LOGGER.debug("Unable to parse video badges. Got exception: #{ex.message}")
+  LOGGER.trace("Video badges data: #{badges.to_json}")
 
   return false
 end

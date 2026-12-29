@@ -54,8 +54,8 @@
             <div class="pure-control-group">
                 <label for="quality"><%= I18n.translate(locale, "preferences_quality_label") %></label>
                 <select name="quality" id="quality">
-                    <% {"dash", "hd720", "medium", "small"}.each do |option| %>
-                        <% if !(option == "dash" && CONFIG.disabled?("dash")) %>
+                    <% {"dash", "sabr", "medium", "small"}.each do |option| %>
+                        <% if !({"dash", "sabr"}.includes?(option) && CONFIG.disabled?("dash")) %>
                             <option value="<%= option %>" <% if preferences.quality == option %> selected <% end %>><%= I18n.translate(locale, "preferences_quality_option_" + option) %></option>
                         <% end %>
                     <% end %>
@@ -73,6 +73,28 @@
                 </div>
             <% end %>
 
+            <% if !CONFIG.disabled?("dash") %>
+                <div class="pure-control-group sabr-preference" style="<%= preferences.quality == "sabr" ? "" : "display:none;" %>">
+                    <label for="quality_sabr_resolution"><%= I18n.translate(locale, "preferences_quality_sabr_resolution_label") %></label>
+                    <select name="quality_sabr_resolution" id="quality_sabr_resolution">
+                        <% Invidious::Videos::SABR_RESOLUTIONS.each do |option| %>
+                            <option value="<%= option %>" <% if preferences.quality_sabr_resolution == option %> selected <% end %>><%= I18n.translate(locale, "preferences_quality_dash_option_" + option) %></option>
+                        <% end %>
+                    </select>
+                </div>
+
+                <div class="pure-control-group sabr-preference" id="sabr-codec-group" style="<%= preferences.quality == "sabr" ? "" : "display:none;" %>">
+                    <label for="quality_sabr"><%= I18n.translate(locale, "preferences_quality_sabr_label") %></label>
+                    <select name="quality_sabr" id="quality_sabr">
+                        <% Invidious::Videos::SABR_CODECS.each do |option| %>
+                            <option value="<%= option %>" <% if preferences.quality_sabr == option %> selected <% end %>><%= I18n.translate(locale, "preferences_quality_sabr_option_" + option) %></option>
+                        <% end %>
+                    </select>
+                </div>
+
+                <script src="/js/preferences.js?v=<%= ASSET_COMMIT %>"></script>
+            <% end %>
+
             <div class="pure-control-group">
                 <label for="volume"><%= I18n.translate(locale, "preferences_volume_label") %></label>
                 <input name="volume" id="volume" data-onrange="update_volume_value" type="range" min="0" max="100" step="5" value="<%= preferences.volume %>">
@@ -83,7 +105,7 @@
                 <label for="comments[0]"><%= I18n.translate(locale, "preferences_comments_label") %></label>
                 <% preferences.comments.each_with_index do |comments, index| %>
                     <select name="comments[<%= index %>]" id="comments[<%= index %>]">
-                        <% {"", "youtube", "reddit"}.each do |option| %>
+                        <% {"", "youtube"}.each do |option| %>
                             <option value="<%= option %>" <% if preferences.comments[index] == option %> selected <% end %>><%= I18n.translate(locale, option.blank? ? "none" : option) %></option>
                         <% end %>
                     </select>

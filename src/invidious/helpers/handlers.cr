@@ -2,10 +2,10 @@ module HTTP::Handler
   @@exclude_routes_tree = Radix::Tree(String).new
 
   macro exclude(paths, method = "GET")
-      class_name = {{@type.name}}
-      method_downcase = {{method.downcase}}
+      class_name = {{ @type.name }}
+      method_downcase = {{ method.downcase }}
       class_name_method = "#{class_name}/#{method_downcase}"
-      ({{paths}}).each do |path|
+      ({{ paths }}).each do |path|
         @@exclude_routes_tree.add class_name_method + path, '/' + method_downcase + path
       end
     end
@@ -20,9 +20,9 @@ module HTTP::Handler
 end
 
 class Kemal::RouteHandler
-  {% for method in %w(GET POST PUT HEAD DELETE PATCH OPTIONS) %}
-    exclude ["/api/v1/*"], {{method}}
-    exclude ["/api/lightious/v1/*"], {{method}}
+  {% for method in %w[GET POST PUT HEAD DELETE PATCH OPTIONS] %}
+    exclude ["/api/v1/*"], {{ method }}
+    exclude ["/api/lightious/v1/*"], {{ method }}
   {% end %}
 
   # Processes the route if it's a match. Otherwise renders 404.
@@ -45,9 +45,9 @@ class Kemal::RouteHandler
 end
 
 class Kemal::ExceptionHandler
-  {% for method in %w(GET POST PUT HEAD DELETE PATCH OPTIONS) %}
-    exclude ["/api/v1/*"], {{method}}
-    exclude ["/api/lightious/v1/*"], {{method}}
+  {% for method in %w[GET POST PUT HEAD DELETE PATCH OPTIONS] %}
+    exclude ["/api/v1/*"], {{ method }}
+    exclude ["/api/lightious/v1/*"], {{ method }}
   {% end %}
 
   private def call_exception_with_status_code(context : HTTP::Server::Context, exception : Exception, status_code : Int32)
@@ -67,6 +67,10 @@ class FilteredCompressHandler < HTTP::CompressHandler
   exclude ["/videoplayback", "/videoplayback/*", "/vi/*", "/sb/*", "/ggpht/*", "/api/v1/auth/notifications", "/api/lightious/v1/media"]
   exclude ["/api/lightious/v1/media"], "HEAD"
   exclude ["/api/v1/auth/notifications", "/data_control"], "POST"
+  # The SABR player's /proxy streams media, which doesn't compress, and must keep
+  # the upstream Content-Length so that a truncated body can't look complete
+  exclude ["/proxy", "/proxy/*"]
+  exclude ["/proxy", "/proxy/*"], "POST"
 
   def call(context)
     return call_next context if exclude_match? context
@@ -75,8 +79,8 @@ class FilteredCompressHandler < HTTP::CompressHandler
 end
 
 class AuthHandler < Kemal::Handler
-  {% for method in %w(GET POST PUT HEAD DELETE PATCH OPTIONS) %}
-    only ["/api/v1/auth/*"], {{method}}
+  {% for method in %w[GET POST PUT HEAD DELETE PATCH OPTIONS] %}
+    only ["/api/v1/auth/*"], {{ method }}
   {% end %}
 
   def call(env)
@@ -86,7 +90,7 @@ class AuthHandler < Kemal::Handler
       if token = env.request.headers["Authorization"]?
         token = JSON.parse(URI.decode_www_form(token.lchop("Bearer ")))
         session = URI.decode_www_form(token["session"].as_s)
-        scopes, _, _ = validate_request(token, session, env.request, HMAC_KEY, nil)
+        scopes, _, _ = Invidious::Helpers::Tokens.validate_request(token, session, env.request, HMAC_KEY, nil)
 
         if email = Invidious::Database::SessionIDs.select_email(session)
           user = Invidious::Database::Users.select!(email: email)
@@ -124,8 +128,8 @@ class AuthHandler < Kemal::Handler
 end
 
 class APIHandler < Kemal::Handler
-  {% for method in %w(GET POST PUT HEAD DELETE PATCH OPTIONS) %}
-    only ["/api/v1/*"], {{method}}
+  {% for method in %w[GET POST PUT HEAD DELETE PATCH OPTIONS] %}
+    only ["/api/v1/*"], {{ method }}
   {% end %}
   exclude ["/api/v1/auth/notifications"], "GET"
   exclude ["/api/v1/auth/notifications"], "POST"
@@ -137,9 +141,9 @@ class APIHandler < Kemal::Handler
 end
 
 class DisableAbusableAPIHandler < Kemal::Handler
-  {% for method in %w(GET HEAD) %}
+  {% for method in %w[GET HEAD] %}
     # This endpoints make a video request to Invidious companion.
-    {% for endpoint in %w(videos clips transcripts) %}
+    {% for endpoint in %w[videos clips transcripts] %}
       only ["/api/v1/{{ endpoint.id }}/:id"], {{ method }}
     {% end %}
   {% end %}

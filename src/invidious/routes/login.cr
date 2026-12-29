@@ -12,7 +12,7 @@ module Invidious::Routes::Login
     return env.redirect referer if user
 
     if !CONFIG.login_enabled
-      return error_template(400, "Login has been disabled by administrator.")
+      return Errors.error_template(400, "Login has been disabled by administrator.")
     end
 
     email = nil
@@ -43,7 +43,7 @@ module Invidious::Routes::Login
     referer = "/lightious" if CONFIG.lightious.enabled && CONFIG.lightious.lockdown
 
     if !CONFIG.login_enabled
-      return error_template(403, "Login has been disabled by administrator.")
+      return Errors.error_template(403, "Login has been disabled by administrator.")
     end
 
     # https://stackoverflow.com/a/574698
@@ -88,14 +88,14 @@ module Invidious::Routes::Login
         if protected_login
           return render_protected_login(env, locale, referer, account_type, "Enter your user ID.", 401)
         end
-        return error_template(401, "User ID is a required field")
+        return Errors.error_template(401, "User ID is a required field")
       end
 
       if password.nil? || password.empty?
         if protected_login
           return render_protected_login(env, locale, referer, account_type, "Enter your password.", 401)
         end
-        return error_template(401, "Password is a required field")
+        return Errors.error_template(401, "Password is a required field")
       end
 
       # Bcrypt only considers the first 55 bytes. Enforce the same bound before
@@ -112,7 +112,7 @@ module Invidious::Routes::Login
             400,
           )
         end
-        return error_template(400, "Password cannot be longer than 55 characters")
+        return Errors.error_template(400, "Password cannot be longer than 55 characters")
       end
 
       if protected_login
@@ -161,7 +161,7 @@ module Invidious::Routes::Login
               401,
             )
           end
-          return error_template(401, "Wrong username or password")
+          return Errors.error_template(401, "Wrong username or password")
         end
 
         # Since this user has already registered, we don't want to overwrite their preferences
@@ -183,11 +183,11 @@ module Invidious::Routes::Login
               401,
             )
           end
-          return error_template(400, "Registration has been disabled by administrator.")
+          return Errors.error_template(400, "Registration has been disabled by administrator.")
         end
 
         if password.empty?
-          return error_template(401, "Password cannot be empty")
+          return Errors.error_template(401, "Password cannot be empty")
         end
 
         password = password.byte_slice(0, 55)
@@ -205,11 +205,11 @@ module Invidious::Routes::Login
             answer = OpenSSL::HMAC.hexdigest(:sha256, HMAC_KEY, answer)
 
             begin
-              validate_request(tokens[0], answer, env.request, HMAC_KEY, locale)
-            rescue ex : InfoException
-              return error_template(400, InfoException.new("Erroneous CAPTCHA"))
+              Invidious::Helpers::Tokens.validate_request(tokens[0], answer, env.request, HMAC_KEY, locale)
+            rescue InfoException
+              return Errors.error_template(400, InfoException.new("Erroneous CAPTCHA"))
             rescue ex
-              return error_template(400, ex)
+              return Errors.error_template(400, ex)
             end
           else
             if referer.starts_with?("/lightious")
@@ -221,7 +221,7 @@ module Invidious::Routes::Login
         end
 
         sid = Base64.urlsafe_encode(Random::Secure.random_bytes(32))
-        user, sid = create_user(sid, email, password)
+        user, sid = Invidious::User::Users.create_user(sid, email, password)
 
         if language_header = env.request.headers["Accept-Language"]?
           if language = ANG.language_negotiator.best(language_header, I18n::LOCALES.keys)
@@ -234,7 +234,7 @@ module Invidious::Routes::Login
           connection = transaction.connection
           Invidious::Database::Users.insert(connection, user)
           Invidious::Database::SessionIDs.insert(connection, sid, email)
-          connection.exec("CREATE MATERIALIZED VIEW #{view_name} AS #{MATERIALIZED_VIEW_SQL.call(user.email)}")
+          connection.exec("CREATE MATERIALIZED VIEW #{view_name} AS #{Invidious::User::Users::MATERIALIZED_VIEW_SQL.call(user.email)}")
         end
 
         if alt = CONFIG.alternative_domains.index(host)
@@ -276,9 +276,9 @@ module Invidious::Routes::Login
     token = env.params.body["csrf_token"]?
 
     begin
-      validate_request(token, sid, env.request, HMAC_KEY, locale)
+      Invidious::Helpers::Tokens.validate_request(token, sid, env.request, HMAC_KEY, locale)
     rescue ex
-      return error_template(400, ex)
+      return Errors.error_template(400, ex)
     end
 
     Invidious::Database::SessionIDs.delete(sid: sid)
@@ -317,7 +317,7 @@ module Invidious::Routes::Login
     return false if tokens.empty?
 
     answer_digest = OpenSSL::HMAC.hexdigest(:sha256, HMAC_KEY, answer.lstrip('0'))
-    validate_request(tokens[0], answer_digest, env.request, HMAC_KEY, locale)
+    Invidious::Helpers::Tokens.validate_request(tokens[0], answer_digest, env.request, HMAC_KEY, locale)
     true
   rescue
     false

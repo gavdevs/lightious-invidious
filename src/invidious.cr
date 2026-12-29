@@ -45,11 +45,34 @@ require "./invidious/lightious/*"
 require "./invidious/*"
 require "./invidious/comments/*"
 require "./invidious/channels/*"
+require "./invidious/playlists/*"
+require "./invidious/feeds/*"
 require "./invidious/user/*"
 require "./invidious/search/*"
 require "./invidious/routes/**"
 require "./invidious/jobs/base_job"
 require "./invidious/jobs/*"
+
+# Show a nice message in case the current Crystal compiler version is unsupoported```
+# encouraging the user compiling Invidious to update it```
+# version.
+{% begin %}
+  # `-Dskip_version_check` compile-time flag, for development purposes
+  # or weird installations that lack the `shard.yml` file when compiling
+  # Invidious.
+  {% if !flag?(:skip_version_check) %}
+    {% if file_exists?("#{__DIR__}/../shard.yml") %}
+      {% shard_yml = read_file("#{__DIR__}/../shard.yml") %}
+      {% crystal_constraint = shard_yml.split('\n').find(&.starts_with?("crystal:")) %}
+      {% minimum_version = crystal_constraint.split('"')[1].split(",").first.split(">=").last.strip %}
+      {% if compare_versions(Crystal::VERSION, minimum_version) < 0 %}
+        {{ raise "Crystal version #{minimum_version} or newer is required to build Invidious. \
+          You currently have Crystal version #{Crystal::VERSION} installed. \
+          We recommend that you install it following the way that the team behind the Crystal compiler itself recommend for your OS, see: https://crystal-lang.org/install/" }}
+      {% end %}
+    {% end %}
+  {% end %}
+{% end %}
 
 # Declare the base namespace for invidious
 module Invidious
@@ -81,6 +104,15 @@ CURRENT_TAG     = {{ "#{`git tag --points-at HEAD`.strip}" }}
 # any assets
 ASSET_COMMIT = {{ "#{`git rev-list HEAD --max-count=1 --abbrev-commit -- assets`.strip}" }}
 
+# Shaka Player build served to the SABR player: the minified one in release builds,
+# the readable debug build otherwise (easier to debug in the browser console).
+# `-Dminified_shaka_player` serves the minified one in a non-release build too.
+{% if flag?(:release) || flag?(:minified_shaka_player) %}
+  SHAKA_PLAYER_SCRIPT = "shaka-player.ui.js"
+{% else %}
+  SHAKA_PLAYER_SCRIPT = "shaka-player.ui.debug.js"
+{% end %}
+
 SOFTWARE = {
   "name"    => "invidious",
   "version" => "#{CURRENT_VERSION}-#{CURRENT_COMMIT}",
@@ -103,7 +135,7 @@ Kemal.config.extra_options do |parser|
   parser.on("-c THREADS", "--channel-threads=THREADS", "Number of threads for refreshing channels (default: #{CONFIG.channel_threads})") do |number|
     begin
       CONFIG.channel_threads = number.to_i
-    rescue ex
+    rescue
       puts "THREADS must be integer"
       exit
     end
@@ -111,7 +143,7 @@ Kemal.config.extra_options do |parser|
   parser.on("-f THREADS", "--feed-threads=THREADS", "Number of threads for refreshing feeds (default: #{CONFIG.feed_threads})") do |number|
     begin
       CONFIG.feed_threads = number.to_i
-    rescue ex
+    rescue
       puts "THREADS must be integer"
       exit
     end
@@ -158,6 +190,10 @@ Invidious::Database.check_integrity(CONFIG)
   {% else %}
     {% puts run("../scripts/fetch-player-dependencies.cr").stringify %}
   {% end %}
+  # Run by the compiler like the script above, not as a separate `crystal run`: that
+  # one would link OpenSSL on its own (dynamically, against the OpenSSL the Docker
+  # image builds, whose shared library isn't installed)
+  {% puts run("../scripts/fetch-sabr-dependencies.cr").stringify %}
   {% puts "\nDone checking player dependencies, now compiling Invidious...\n" %}
 {% end %}
 
@@ -210,7 +246,7 @@ error 404 do |env|
 end
 
 error 500 do |env, exception|
-  error_template(500, exception)
+  Errors.error_template(500, exception)
 end
 
 # Init Kemal

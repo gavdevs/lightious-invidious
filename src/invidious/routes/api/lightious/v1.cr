@@ -11,20 +11,20 @@ module Invidious::Routes::API::Lightious::V1
     prepare_json(env)
     if retry_after = Invidious::Lightious::AbuseProtection.begin_pairing_attempt(env)
       env.response.headers["Retry-After"] = retry_after.to_s
-      return error_json(429, "Too many pairing requests. Try again later.")
+      return Errors.error_json(429, "Too many pairing requests. Try again later.")
     end
 
     body = parse_json_body(env).try &.as_h?
-    return error_json(400, "Invalid JSON body.") unless body
+    return Errors.error_json(400, "Invalid JSON body.") unless body
 
     device_label = body["deviceLabel"]?.try(&.as_s?).to_s.gsub(/\s+/, " ").strip
     if device_label.empty? || device_label.bytesize > 64
-      return error_json(400, "Device label must be between 1 and 64 bytes.")
+      return Errors.error_json(400, "Device label must be between 1 and 64 bytes.")
     end
 
     bearer_digest = body["deviceBearerDigest"]?.try(&.as_s?).to_s
     unless Invidious::Lightious::Pairing.valid_device_bearer_digest?(bearer_digest)
-      return error_json(400, "Invalid device credential digest.")
+      return Errors.error_json(400, "Invalid device credential digest.")
     end
 
     now = Time.utc
@@ -48,7 +48,7 @@ module Invidious::Routes::API::Lightious::V1
       )
     rescue ex : DB::Error
       LOGGER.warn("Lightious pairing creation failed: #{ex.message}")
-      return error_json(409, "Could not create a unique pairing. Try again.")
+      return Errors.error_json(409, "Could not create a unique pairing. Try again.")
     end
 
     env.response.status_code = 201
@@ -69,10 +69,10 @@ module Invidious::Routes::API::Lightious::V1
     digest = poll_secret.try do |secret|
       Invidious::Lightious::Pairing.poll_secret_digest(HMAC_KEY, secret)
     end
-    return error_json(401, "Invalid pairing credential.") unless digest
+    return Errors.error_json(401, "Invalid pairing credential.") unless digest
 
     pairing = Invidious::Database::Lightious.pairing_status(env.params.url["id"], digest)
-    return error_json(404, "Pairing not found.") unless pairing
+    return Errors.error_json(404, "Pairing not found.") unless pairing
 
     state = if pairing.expires_at <= Time.utc && pairing.state != "consumed"
               "expired"
@@ -100,7 +100,7 @@ module Invidious::Routes::API::Lightious::V1
     digest = poll_secret.try do |secret|
       Invidious::Lightious::Pairing.poll_secret_digest(HMAC_KEY, secret)
     end
-    return error_json(401, "Invalid pairing credential.") unless digest
+    return Errors.error_json(401, "Invalid pairing credential.") unless digest
 
     device = Invidious::Database::Lightious.activate_pairing(
       env.params.url["id"],
@@ -108,7 +108,7 @@ module Invidious::Routes::API::Lightious::V1
       Random::Secure.hex(16),
       Time.utc,
     )
-    return error_json(409, "Pairing is not approved or has expired.") unless device
+    return Errors.error_json(409, "Pairing is not approved or has expired.") unless device
 
     JSON.build do |json|
       json.object do
@@ -194,14 +194,14 @@ module Invidious::Routes::API::Lightious::V1
     prepare_json(env)
     device, profile = authenticated_context(env)
     return invalid_device(env) unless device && profile
-    error_json(403, "Open discovery is no longer available in Lightious.")
+    Errors.error_json(403, "Open discovery is no longer available in Lightious.")
   end
 
   def history(env)
     prepare_json(env)
     device, profile = authenticated_context(env)
     return invalid_device(env) unless device && profile
-    error_json(403, "Open discovery is no longer available in Lightious.")
+    Errors.error_json(403, "Open discovery is no longer available in Lightious.")
   end
 
   def mark_watched(env)
@@ -210,19 +210,19 @@ module Invidious::Routes::API::Lightious::V1
     return invalid_device(env) unless device && profile
 
     id = env.params.url["id"]
-    return error_json(400, "Invalid video ID.") unless valid_video_id?(id)
+    return Errors.error_json(400, "Invalid video ID.") unless valid_video_id?(id)
 
     begin
       video = get_video(id, region: env.params.query["region"]?)
     rescue ex : NotFoundException
-      return error_json(404, ex)
+      return Errors.error_json(404, ex)
     rescue ex
-      return error_json(500, ex)
+      return Errors.error_json(500, ex)
     end
     return short_form_denied(env, profile, video.id) if Invidious::Lightious::ShortsPolicy.short?(video)
 
     policy = playback_policy(profile, video.id, video.ucid)
-    return error_json(403, "This video is not in your library.") unless policy
+    return Errors.error_json(403, "This video is not in your library.") unless policy
 
     user = Invidious::Database::Users.select(email: device.account)
     return invalid_device(env) unless user
@@ -236,14 +236,14 @@ module Invidious::Routes::API::Lightious::V1
     prepare_json(env)
     device, profile = authenticated_context(env)
     return invalid_device(env) unless device && profile
-    error_json(403, "Open discovery is no longer available in Lightious.")
+    Errors.error_json(403, "Open discovery is no longer available in Lightious.")
   end
 
   def search(env)
     prepare_json(env)
     device, profile = authenticated_context(env)
     return invalid_device(env) unless device && profile
-    error_json(403, "Open discovery is no longer available in Lightious.")
+    Errors.error_json(403, "Open discovery is no longer available in Lightious.")
   end
 
   # Each channel contributes a fixed recent-release window. We intentionally
@@ -322,11 +322,11 @@ module Invidious::Routes::API::Lightious::V1
     return invalid_device(env) unless device && profile
 
     ucid = env.params.url["ucid"]
-    return error_json(400, "Invalid channel ID.") unless valid_channel_id?(ucid)
+    return Errors.error_json(400, "Invalid channel ID.") unless valid_channel_id?(ucid)
 
     return focused_endpoint_denied(env) unless profile.mode == "library"
     unless Invidious::Database::Lightious.channel_policy_for(profile.id, ucid)
-      return error_json(403, "This channel is not in your library.")
+      return Errors.error_json(403, "This channel is not in your library.")
     end
 
     requested_cursor = nil
@@ -338,20 +338,20 @@ module Invidious::Routes::API::Lightious::V1
         continuation,
         Time.utc,
       )
-      return error_json(400, "Invalid or expired channel continuation.") unless raw_continuation
+      return Errors.error_json(400, "Invalid or expired channel continuation.") unless raw_continuation
       requested_cursor = Invidious::Lightious::ChannelFeed.decode(raw_continuation)
-      return error_json(400, "Invalid or expired channel continuation.") unless requested_cursor
+      return Errors.error_json(400, "Invalid or expired channel continuation.") unless requested_cursor
     end
 
     begin
       channel = get_about_info(ucid)
     rescue ex : ChannelRedirect
       env.response.headers["Location"] = env.request.resource.gsub(ucid, ex.channel_id)
-      return error_json(302, "Channel is unavailable", {"authorId" => ex.channel_id})
+      return Errors.error_json(302, "Channel is unavailable", {"authorId" => ex.channel_id})
     rescue ex : NotFoundException
-      return error_json(404, ex)
+      return Errors.error_json(404, ex)
     rescue ex
-      return error_json(500, ex)
+      return Errors.error_json(500, ex)
     end
 
     has_uploads = channel.tabs.includes?("videos")
@@ -370,7 +370,7 @@ module Invidious::Routes::API::Lightious::V1
       uploads, uploads_position = channel_feed_source(channel, cursor.uploads, "videos", profile)
       streams, streams_position = channel_feed_source(channel, cursor.streams, "streams", profile)
     rescue ex
-      return error_json(500, ex)
+      return Errors.error_json(500, ex)
     end
 
     entries = Invidious::Lightious::ChannelFeed.merge([streams, uploads])
@@ -389,7 +389,7 @@ module Invidious::Routes::API::Lightious::V1
       )
     end
     if !next_cursor.complete? && !protected_continuation
-      return error_json(502, "Channel pagination state was too large.")
+      return Errors.error_json(502, "Channel pagination state was too large.")
     end
 
     Invidious::Database::Lightious.touch_device(device.id, Time.utc)
@@ -412,24 +412,24 @@ module Invidious::Routes::API::Lightious::V1
     return invalid_device(env) unless device && profile
 
     ucid = env.params.url["ucid"]
-    return error_json(400, "Invalid channel ID.") unless valid_channel_id?(ucid)
+    return Errors.error_json(400, "Invalid channel ID.") unless valid_channel_id?(ucid)
 
     return focused_endpoint_denied(env) unless profile.mode == "library"
     unless Invidious::Database::Lightious.channel_policy_for(profile.id, ucid)
-      return error_json(403, "This channel is not in your library.")
+      return Errors.error_json(403, "This channel is not in your library.")
     end
 
     query_text = env.params.query["q"]?.to_s.strip
-    return error_json(400, "Enter a channel search query.") if query_text.empty?
+    return Errors.error_json(400, "Enter a channel search query.") if query_text.empty?
     if query_text.bytesize > MAX_CHANNEL_SEARCH_QUERY_BYTES
-      return error_json(400, "That channel search is too long.")
+      return Errors.error_json(400, "That channel search is too long.")
     end
 
     page_value = env.params.query["page"]?
     page = page_value ? page_value.to_i? : 1
-    return error_json(400, "Invalid channel search page.") unless page
+    return Errors.error_json(400, "Invalid channel search page.") unless page
     unless page.in?(1..MAX_CHANNEL_SEARCH_PAGE)
-      return error_json(400, "Invalid channel search page.")
+      return Errors.error_json(400, "Invalid channel search page.")
     end
 
     region = env.params.query["region"]?
@@ -447,7 +447,7 @@ module Invidious::Routes::API::Lightious::V1
     begin
       raw_results = Invidious::Search::Processors.channel(query)
     rescue ex
-      return error_json(400, ex)
+      return Errors.error_json(400, ex)
     end
 
     blocked_video_ids = Invidious::Database::Lightious.blocked_video_ids_for_profile(profile.id)
@@ -481,20 +481,20 @@ module Invidious::Routes::API::Lightious::V1
     return invalid_device(env) unless device && profile
 
     id = env.params.url["id"]
-    return error_json(400, "Invalid video ID.") unless valid_video_id?(id)
+    return Errors.error_json(400, "Invalid video ID.") unless valid_video_id?(id)
 
     begin
       video = get_video(id, region: env.params.query["region"]?)
     rescue ex : NotFoundException
-      return error_json(404, ex)
+      return Errors.error_json(404, ex)
     rescue ex
-      return error_json(500, ex)
+      return Errors.error_json(500, ex)
     end
 
     return short_form_denied(env, profile, video.id) if Invidious::Lightious::ShortsPolicy.short?(video)
 
     policy = playback_policy(profile, video.id, video.ucid)
-    return error_json(403, "This video is not in your library.") unless policy
+    return Errors.error_json(403, "This video is not in your library.") unless policy
 
     locale = env.get("preferences").as(Preferences).locale
     response = JSON.build do |json|
@@ -536,10 +536,10 @@ module Invidious::Routes::API::Lightious::V1
     end
 
     policy = playback_policy(profile, grant.video_id, grant.author_ucid)
-    return error_json(403, "This video is no longer available to this phone.") unless policy
+    return Errors.error_json(403, "This video is no longer available to this phone.") unless policy
 
     if policy == "listen_only" && grant.kind != "audio"
-      return error_json(403, "Video playback is disabled for this item.")
+      return Errors.error_json(403, "Video playback is disabled for this item.")
     end
 
     source_params = URI.parse(grant.source).query_params
@@ -567,7 +567,7 @@ module Invidious::Routes::API::Lightious::V1
       )
       unless protected_location
         env.response.headers.delete("Location")
-        return error_json(502, "The media server returned an invalid redirect.")
+        return Errors.error_json(502, "The media server returned an invalid redirect.")
       end
       env.response.headers["Location"] = protected_location
     end
@@ -838,7 +838,7 @@ module Invidious::Routes::API::Lightious::V1
     rescue ex
       LOGGER.warn("Lightious could not persist Shorts quarantine for #{video_id}: #{ex.message}")
     end
-    error_json(403, "Short-form videos are not available in Lightious.")
+    Errors.error_json(403, "Short-form videos are not available in Lightious.")
   end
 
   private def authenticated_device(env) : Invidious::Database::Lightious::Device?
@@ -942,19 +942,19 @@ module Invidious::Routes::API::Lightious::V1
   end
 
   private def focused_endpoint_denied(env)
-    error_json(403, "This endpoint is unavailable while the phone is in Focused mode.")
+    Errors.error_json(403, "This endpoint is unavailable while the phone is in Focused mode.")
   end
 
   private def invalid_device(env)
     prepare_json(env)
     env.response.headers["WWW-Authenticate"] = %(Bearer realm="Lightious", error="invalid_token")
-    error_json(401, "Invalid device credential.")
+    Errors.error_json(401, "Invalid device credential.")
   end
 
   private def invalid_media_capability(env)
     prepare_json(env)
     env.response.headers["WWW-Authenticate"] = %(Bearer realm="Lightious media", error="invalid_token")
-    error_json(401, "Invalid or expired media capability.")
+    Errors.error_json(401, "Invalid or expired media capability.")
   end
 
   private def prepare_json(env)

@@ -1,4 +1,6 @@
 module Invidious::Routes::Companion
+  extend self
+
   private LIGHTIOUS_MEDIA_RESPONSE_HEADERS = {
     "accept-ranges",
     "content-disposition",
@@ -12,59 +14,52 @@ module Invidious::Routes::Companion
   }
 
   # GET /companion
-  def self.get_companion(env)
-    url = env.request.path
-    if env.request.query
-      url += "?#{env.request.query}"
-    end
-
-    begin
-      COMPANION_POOL.client do |wrapper|
-        wrapper.client.get(url, env.request.headers) do |resp|
-          return self.proxy_companion(env, resp)
-        end
-      end
-    rescue ex
-    end
+  def get_companion(env)
+    url = make_url(env)
+    proxy_companion(env, "GET", url)
   end
 
   # POST /companion
-  def self.post_companion(env)
-    url = env.request.path
-    if env.request.query
-      url += "?#{env.request.query}"
-    end
-
-    begin
-      COMPANION_POOL.client do |wrapper|
-        wrapper.client.post(url, env.request.headers, env.request.body) do |resp|
-          return self.proxy_companion(env, resp)
-        end
-      end
-    rescue ex
-    end
+  def post_companion(env)
+    url = make_url(env)
+    proxy_companion(env, "POST", url)
   end
 
-  def self.options_companion(env)
+  # OPTIONS /companion
+  def options_companion(env)
+    url = make_url(env)
+    proxy_companion(env, "OPTIONS", url)
+  end
+
+  private def make_url(env)
     url = env.request.path
     if env.request.query
       url += "?#{env.request.query}"
     end
+    url
+  end
 
+  private def proxy_companion(env, method, url)
     begin
       COMPANION_POOL.client do |wrapper|
-        wrapper.client.options(url, env.request.headers) do |resp|
-          return self.proxy_companion(env, resp)
+        wrapper.client.exec(method, url, env.request.headers, (env.request.body if method == "POST")) do |resp|
+          env.response.status_code = resp.status_code
+          resp.headers.each do |key, value|
+            env.response.headers[key] = value
+          end
+          return IO.copy resp.body_io, env.response
         end
       end
-    rescue ex
+    rescue
+      env.response.headers.clear
+      return Errors.error_json(502, "Couldn't proxy request to Invidious Companion.")
     end
   end
 
   # The Lightious endpoint authorizes the device and source URL before handing
   # the media request to Companion. Companion owns the YouTube-specific HEAD +
   # POST exchange and keeps every hop on the same configured egress.
-  def self.get_lightious_video_playback(env, query_params : HTTP::Params)
+  def get_lightious_video_playback(env, query_params : HTTP::Params)
     env.response.headers["Cache-Control"] = "private, no-store"
     headers = HTTP::Headers.new
     if range = env.request.headers["Range"]?
@@ -78,7 +73,7 @@ module Invidious::Routes::Companion
         url = "#{base_path}/videoplayback?#{query_params}"
         wrapper.client.get(url, headers) do |resp|
           response_started = true
-          return self.proxy_lightious_media(env, resp)
+          return proxy_lightious_media(env, resp)
         end
       end
     rescue ex
@@ -93,16 +88,7 @@ module Invidious::Routes::Companion
     end
   end
 
-  private def self.proxy_companion(env, response)
-    env.response.status_code = response.status_code
-    response.headers.each do |key, value|
-      env.response.headers[key] = value
-    end
-
-    return IO.copy response.body_io, env.response
-  end
-
-  private def self.proxy_lightious_media(env, response)
+  private def proxy_lightious_media(env, response)
     # Companion's /videoplayback endpoint is a byte-stream endpoint. Never let
     # an unexpected redirect escape the signed Lightious gateway.
     if response.status_code >= 300 && response.status_code < 400

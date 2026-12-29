@@ -3,6 +3,8 @@ module Invidious::Routes::VideoPlayback
 
   # /videoplayback
   def self.get_video_playback(env)
+    return Errors.error_template(403, Config::NO_PLAYER_BACKEND_MESSAGE) if !CONFIG.player_backend?
+
     get_video_playback(env, env.params.query)
   end
 
@@ -15,6 +17,7 @@ module Invidious::Routes::VideoPlayback
     allow_cors : Bool = true,
     close_redirects : Bool = true,
   )
+    return Errors.error_template(403, Config::NO_PLAYER_BACKEND_MESSAGE) if !CONFIG.player_backend?
     locale = env.get("preferences").as(Preferences).locale
     env.response.headers["Cache-Control"] = response_cache_control if response_cache_control
 
@@ -34,9 +37,12 @@ module Invidious::Routes::VideoPlayback
       host = "r#{fvip}---#{mns.pop}.googlevideo.com"
     end
 
-    # Sanity check, to avoid being used as an open proxy
-    if !host.matches?(/[\w-]+\.(?:googlevideo|c\.youtube)\.com/)
-      return error_template(400, "Invalid \"host\" parameter.")
+    # Sanity check, to avoid being used as an open proxy.
+    # Anchored (`\A`/`\z`), so the hostname must consist *entirely* of a
+    # googlevideo.com / c.youtube.com address — an attacker-controlled suffix
+    # like `evil.googlevideo.com.attacker.net` must not pass.
+    if !host.matches?(/\A[\w-]+\.(?:googlevideo|c\.youtube)\.com\z/)
+      return Errors.error_template(400, "Invalid \"host\" parameter.")
     end
 
     host = "https://#{host}"
@@ -95,7 +101,7 @@ module Invidious::Routes::VideoPlayback
     # Remove the Range header added previously.
     headers.delete("Range") if range_header.nil?
 
-    playback_statistics = Helpers.get_playback_statistic
+    playback_statistics = Invidious::Helpers.get_playback_statistic
     playback_statistics["totalRequests"] += 1
 
     if response.status_code >= 400
@@ -107,7 +113,7 @@ module Invidious::Routes::VideoPlayback
 
     if url.includes? "&file=seg.ts"
       if CONFIG.disabled?("livestreams")
-        return error_template(403, "Administrator has disabled this endpoint.")
+        return Errors.error_template(403, "Administrator has disabled this endpoint.")
       end
 
       begin
@@ -129,12 +135,12 @@ module Invidious::Routes::VideoPlayback
 
           IO.copy(resp.body_io, env.response)
         end
-      rescue ex
+      rescue
       end
     else
       if query_params["title"]? && CONFIG.disabled?("downloads") ||
          CONFIG.disabled?("dash")
-        return error_template(403, "Administrator has disabled this endpoint.")
+        return Errors.error_template(403, "Administrator has disabled this endpoint.")
       end
 
       content_length = nil
@@ -213,7 +219,7 @@ module Invidious::Routes::VideoPlayback
               end
             end
 
-            Helpers.proxy_file(resp, env)
+            Invidious::Helpers.proxy_file(resp, env)
           end
         rescue ex
           if ex.message != "Error reading socket: Connection reset by peer"
@@ -239,6 +245,7 @@ module Invidious::Routes::VideoPlayback
 
   # /videoplayback/*
   def self.get_video_playback_greedy(env)
+    return Errors.error_template(403, Config::NO_PLAYER_BACKEND_MESSAGE) if !CONFIG.player_backend?
     path = env.request.path
 
     path = path.lchop("/videoplayback/")
@@ -282,6 +289,7 @@ module Invidious::Routes::VideoPlayback
   # YouTube /videoplayback links expire after 6 hours,
   # so we have a mechanism here to redirect to the latest version
   def self.latest_version(env)
+    return Errors.error_template(403, Config::NO_PLAYER_BACKEND_MESSAGE) if !CONFIG.player_backend?
     if CONFIG.invidious_companion.present?
       invidious_companion = CONFIG.invidious_companion.sample
       return env.redirect "#{invidious_companion.public_url}/latest_version?#{env.params.query}"
@@ -291,12 +299,12 @@ module Invidious::Routes::VideoPlayback
     itag = env.params.query["itag"]?.try &.to_i?
 
     # Sanity checks
-    if id.nil? || id.size != 11 || !id.matches?(/^[\w-]+$/)
-      return error_template(400, "Invalid video ID")
+    unless id && validate_video_id(id)
+      return Errors.error_template(400, InvalidVideoID.new(id))
     end
 
     if !itag.nil? && (itag <= 0 || itag >= 1000)
-      return error_template(400, "Invalid itag")
+      return Errors.error_template(400, "Invalid itag")
     end
 
     region = env.params.query["region"]?
@@ -305,15 +313,15 @@ module Invidious::Routes::VideoPlayback
     title = env.params.query["title"]?
 
     if title && CONFIG.disabled?("downloads")
-      return error_template(403, "Administrator has disabled this endpoint.")
+      return Errors.error_template(403, "Administrator has disabled this endpoint.")
     end
 
     begin
       video = get_video(id, region: region)
     rescue ex : NotFoundException
-      return error_template(404, ex)
+      return Errors.error_template(404, ex)
     rescue ex
-      return error_template(500, ex)
+      return Errors.error_template(500, ex)
     end
 
     if itag.nil?

@@ -5,9 +5,9 @@ module Invidious::Routes::Embed
     locale = env.get("preferences").as(Preferences).locale
     if plid = env.params.query["list"]?.try &.gsub(/[^a-zA-Z0-9_-]/, "")
       begin
-        playlist = get_playlist(plid)
+        playlist = Invidious::Playlists::Playlists.get_playlist(plid)
         offset = env.params.query["index"]?.try &.to_i? || 0
-        videos = get_playlist_videos(playlist, offset: offset)
+        videos = Invidious::Playlists::Playlists.get_playlist_videos(playlist, offset: offset)
         if videos.empty?
           url = "/playlist?list=#{plid}"
           raise NotFoundException.new(I18n.translate(locale, "error_video_not_in_playlist", url))
@@ -15,9 +15,9 @@ module Invidious::Routes::Embed
 
         first_playlist_video = videos[0].as(PlaylistVideo)
       rescue ex : NotFoundException
-        return error_template(404, ex)
+        return Errors.error_template(404, ex)
       rescue ex
-        return error_template(500, ex)
+        return Errors.error_template(500, ex)
       end
 
       url = "/embed/#{first_playlist_video.id}?#{env.params.query}"
@@ -66,9 +66,9 @@ module Invidious::Routes::Embed
 
       if plid
         begin
-          playlist = get_playlist(plid)
+          playlist = Invidious::Playlists::Playlists.get_playlist(plid)
           offset = env.params.query["index"]?.try &.to_i? || 0
-          videos = get_playlist_videos(playlist, offset: offset)
+          videos = Invidious::Playlists::Playlists.get_playlist_videos(playlist, offset: offset)
           if videos.empty?
             url = "/playlist?list=#{plid}"
             raise NotFoundException.new(I18n.translate(locale, "error_video_not_in_playlist", url))
@@ -76,9 +76,9 @@ module Invidious::Routes::Embed
 
           first_playlist_video = videos[0].as(PlaylistVideo)
         rescue ex : NotFoundException
-          return error_template(404, ex)
+          return Errors.error_template(404, ex)
         rescue ex
-          return error_template(500, ex)
+          return Errors.error_template(500, ex)
         end
 
         url = "/embed/#{first_playlist_video.id}"
@@ -101,7 +101,7 @@ module Invidious::Routes::Embed
       env.params.query.delete_all("channel")
 
       if !video_id || video_id == "live_stream"
-        return error_template(500, "Video is unavailable.")
+        return Errors.error_template(500, "Video is unavailable.")
       end
 
       url = "/embed/#{video_id}"
@@ -119,7 +119,6 @@ module Invidious::Routes::Embed
       end
 
       return env.redirect url
-    else nil # Continue
     end
 
     params = Invidious::Videos.process_video_params(env.params.query, preferences)
@@ -135,9 +134,9 @@ module Invidious::Routes::Embed
     begin
       video = get_video(id, region: params.region)
     rescue ex : NotFoundException
-      return error_template(404, ex)
+      return Errors.error_template(404, ex)
     rescue ex
-      return error_template(500, ex)
+      return Errors.error_template(500, ex)
     end
 
     if preferences.annotations_subscribed &&
@@ -150,7 +149,9 @@ module Invidious::Routes::Embed
     #   PG_DB.exec("UPDATE users SET watched = array_append(watched, $1) WHERE email = $2", id, user.as(User).email)
     # end
 
-    if CONFIG.enable_user_notifications && notifications && notifications.includes? id
+    # Keep the notification when no player can play the video on this instance
+    playable = video.unplayable_reason.nil? && !(video.no_backend_streams? && CONFIG.disabled?("dash"))
+    if CONFIG.enable_user_notifications && notifications && notifications.includes?(id) && playable
       Invidious::Database::Users.remove_notification(user.as(User), id)
       env.get("user").as(User).notifications.delete(id)
       notifications.delete(id)
@@ -169,11 +170,39 @@ module Invidious::Routes::Embed
     video_streams = video.video_streams
     audio_streams = video.audio_streams
 
-    if audio_streams.empty? && !video.live_now
-      if params.quality == "dash"
+    # No backend stream and SABR is disabled with DASH: nothing can play the video.
+    if video.no_backend_streams? && CONFIG.disabled?("dash") && !params.raw
+      return Errors.error_template(404, InfoException.new("This video can't be played on this instance: no video stream is available."))
+    end
+
+    # Without any stream from the backend (e.g. no Invidious companion), only
+    # the SABR player can play the video, as it fetches the streams itself.
+    # Raw requests need a backend stream, they are handled below.
+    if video.no_backend_streams? && params.quality != "sabr" && !params.raw && !CONFIG.disabled?("dash")
+      # With Invidious companion, a missing stream is a failed companion request
+      # (e.g. a timeout): render the SABR player without changing the URL, so a
+      # reload tries companion and the chosen player again.
+      if CONFIG.invidious_companion.present?
+        params.quality = "sabr"
+      else
         env.params.query.delete_all("quality")
+        env.params.query["quality"] = "sabr"
+        # `playlist` was consumed above: keep the rest of the series
+        env.params.query["playlist"] = video_series.join(",") if video_series
         return env.redirect "/embed/#{id}?#{env.params.query}"
-      elsif params.listen
+      end
+    end
+
+    if audio_streams.empty? && !video.live_now && video.reason.nil?
+      if params.quality == "dash"
+        # Explicit quality: removing it would fall back to a saved "dash" preference
+        # and redirect here again.
+        env.params.query.delete_all("quality")
+        # Without progressive streams either, only SABR can play (like /watch)
+        env.params.query["quality"] = fmt_stream.empty? ? "sabr" : "medium"
+        return env.redirect "/embed/#{id}?#{env.params.query}"
+      elsif params.listen && params.quality != "sabr"
+        # The SABR player fetches its own audio streams
         env.params.query.delete_all("listen")
         env.params.query["listen"] = "0"
         return env.redirect "/embed/#{id}?#{env.params.query}"
@@ -182,14 +211,14 @@ module Invidious::Routes::Embed
 
     captions = video.captions
 
-    preferred_captions = captions.select { |caption|
+    preferred_captions = captions.select do |caption|
       params.preferred_captions.includes?(caption.name) ||
         params.preferred_captions.includes?(caption.language_code.split("-")[0])
-    }
-    preferred_captions.sort_by! { |caption|
+    end
+    preferred_captions.sort_by! do |caption|
       (params.preferred_captions.index(caption.name) ||
         params.preferred_captions.index(caption.language_code.split("-")[0])).not_nil!
-    }
+    end
     captions = captions - preferred_captions
 
     aspect_ratio = nil
@@ -197,6 +226,12 @@ module Invidious::Routes::Embed
     thumbnail = "/vi/#{video.id}/maxres.jpg"
 
     if params.raw
+      if reason = video.reason
+        return Errors.error_template(500, InfoException.new(video.subreason || reason))
+      elsif fmt_stream.empty?
+        return Errors.error_template(404, InfoException.new("No stream is available for this video on this instance."))
+      end
+
       url = fmt_stream[0]["url"].as_s
 
       fmt_stream.each do |fmt|
@@ -208,6 +243,11 @@ module Invidious::Routes::Embed
 
     if CONFIG.invidious_companion.present?
       invidious_companion = CONFIG.invidious_companion.sample
+    end
+
+    # The SABR player is only rendered for playable videos (and upcoming premieres)
+    if params.quality == "sabr" && video.unplayable_reason.nil?
+      Invidious::Routes::BeforeAll.allow_eval_for_sabr_player(env)
     end
 
     rendered "embed"
