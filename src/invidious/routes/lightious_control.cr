@@ -519,7 +519,7 @@ module Invidious::Routes::LightiousControl
     ucid = env.params.url["ucid"]
     return Errors.error_template(404, "Channel not found.") unless valid_channel_id?(ucid)
     begin
-      channel = get_about_info(ucid)
+      channel = Invidious::Channels::About.get_about_info(ucid)
     rescue ex : ChannelRedirect
       return env.redirect "/lightious/channels/#{URI.encode_www_form(ex.channel_id)}"
     rescue ex : NotFoundException
@@ -590,7 +590,7 @@ module Invidious::Routes::LightiousControl
     return Errors.error_template(400, "Choose audio or video for this channel.") unless policy
 
     begin
-      channel = get_about_info(ucid)
+      channel = Invidious::Channels::About.get_about_info(ucid)
     rescue ex : ChannelRedirect
       return env.redirect "/lightious/channels/#{URI.encode_www_form(ex.channel_id)}"
     rescue ex : NotFoundException
@@ -626,7 +626,7 @@ module Invidious::Routes::LightiousControl
     ucid = env.params.url["ucid"]
     return Errors.error_template(404, "Channel not found.") unless valid_channel_id?(ucid)
     begin
-      channel = get_about_info(ucid)
+      channel = Invidious::Channels::About.get_about_info(ucid)
     rescue ex : ChannelRedirect
       return env.redirect "/lightious/channels/#{URI.encode_www_form(ex.channel_id)}"
     rescue ex

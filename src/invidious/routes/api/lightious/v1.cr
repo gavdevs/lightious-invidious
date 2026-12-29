@@ -344,7 +344,7 @@ module Invidious::Routes::API::Lightious::V1
     end
 
     begin
-      channel = get_about_info(ucid)
+      channel = Invidious::Channels::About.get_about_info(ucid)
     rescue ex : ChannelRedirect
       env.response.headers["Location"] = env.request.resource.gsub(ucid, ex.channel_id)
       return Errors.error_json(302, "Channel is unavailable", {"authorId" => ex.channel_id})
@@ -614,7 +614,7 @@ module Invidious::Routes::API::Lightious::V1
       return cached
     end
 
-    channel = get_about_info(ucid)
+    channel = Invidious::Channels::About.get_about_info(ucid)
     cursor = Invidious::Lightious::ChannelFeed.initial_cursor(
       channel.tabs.includes?("videos"),
       channel.tabs.includes?("streams"),
@@ -649,8 +649,8 @@ module Invidious::Routes::API::Lightious::V1
     return [] of Invidious::Lightious::ChannelFeed::Entry if position.complete
 
     playlist_prefix = source == "streams" ? "UULV" : "UULF"
-    playlist = get_playlist(channel.ucid.sub("UC", playlist_prefix))
-    candidates = get_playlist_videos(playlist, offset: 0)
+    playlist = Invidious::Playlists::Playlists.get_playlist(channel.ucid.sub("UC", playlist_prefix))
+    candidates = Invidious::Playlists::Playlists.get_playlist_videos(playlist, offset: 0)
       .first(Invidious::Lightious::ChannelFeed::MAX_PAGE_ITEMS)
     entries = [] of Invidious::Lightious::ChannelFeed::Entry
     candidates.each do |item|
@@ -737,8 +737,8 @@ module Invidious::Routes::API::Lightious::V1
                       when "streams" then "UULV"
                       else                "UULF"
                       end
-    playlist = get_playlist(channel.ucid.sub("UC", playlist_prefix))
-    raw_items = get_playlist_videos(playlist, offset: position.offset)
+    playlist = Invidious::Playlists::Playlists.get_playlist(channel.ucid.sub("UC", playlist_prefix))
+    raw_items = Invidious::Playlists::Playlists.get_playlist_videos(playlist, offset: position.offset)
     consumed = Math.min(raw_items.size, Invidious::Lightious::ChannelFeed::PER_SOURCE_PAGE_SIZE)
     entries = raw_items.first(consumed).compact_map do |item|
       next unless item.is_a?(PlaylistVideo)
