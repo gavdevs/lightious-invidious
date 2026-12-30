@@ -1,3 +1,5 @@
+require "html"
+
 module Invidious::Routes::API::Lightious::V1
   extend self
 
@@ -496,19 +498,56 @@ module Invidious::Routes::API::Lightious::V1
     policy = playback_policy(profile, video.id, video.ucid)
     return Errors.error_json(403, "This video is not in your library.") unless policy
 
+    if reason = unplayable_message(video)
+      return Errors.error_json(500, InfoException.new(reason))
+    end
+
     locale = env.get("preferences").as(Preferences).locale
     response = JSON.build do |json|
       Invidious::JSONify::APIv1.video(video, json, locale: locale, proxy: true)
     end
 
-    Invidious::Database::Lightious.touch_device(device.id, Time.utc)
-    protect_video_media(
+    response = protect_video_media(
       response,
       device,
       video.id,
       video.ucid,
       policy,
     )
+    return Errors.error_json(500, "No playable streams for this video.") if missing_streams?(video, response)
+
+    Invidious::Database::Lightious.touch_device(device.id, Time.utc)
+    response
+  end
+
+  # The Lightious phone needs direct format URLs to mint signed media
+  # capabilities, so a metadata-only record is a dead 200: the client sees a
+  # playable video with no watchSource or audioUrl. Keep these decisions pure
+  # so they can be tested without reaching YouTube.
+  def unplayable_message(video : Video) : String?
+    if reason = video.unplayable_reason
+      return HTML.unescape(video.subreason || reason)
+    end
+    return "No playable streams for this video." if video.no_backend_streams?
+    nil
+  end
+
+  # A playable record whose formats all disappear during protection (e.g. a
+  # watch_and_listen item with no audio formats) is equally dead. Any record
+  # carrying a YouTube reason keeps its metadata shell: `unplayable_reason`
+  # already rejected real errors, so a nil result there means an upcoming
+  # premiere or offline broadcast.
+  def missing_streams?(video : Video, response : String) : Bool
+    return false if video.unplayable_reason || video.reason
+    !protected_streams_present?(response)
+  end
+
+  def protected_streams_present?(response : String) : Bool
+    object = JSON.parse(response).as_h
+    %w[formatStreams adaptiveFormats].any? do |field|
+      formats = object[field]?.try &.as_a?
+      formats && !formats.empty?
+    end
   end
 
   def media(env)
